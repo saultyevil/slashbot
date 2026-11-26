@@ -1,6 +1,7 @@
 import datetime
+from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, declarative_base, mapped_column, relationship
 
 DeclarativeBase = declarative_base()
@@ -102,6 +103,8 @@ class WatchedMovieSQL(DeclarativeBase):
         Year the film was released.
     published_date : datetime.datetime
         Date the review or entry was published.
+    published_date_utc : datetime.datetime, optional
+        UTC publication timestamp when the original feed offset was available.
     user_rating : float, optional
         User's rating for the movie (nullable).
     watched_date : datetime.datetime, optional
@@ -125,6 +128,7 @@ class WatchedMovieSQL(DeclarativeBase):
     title: Mapped[str] = mapped_column(String(128))
     film_year: Mapped[int] = mapped_column(Integer)
     published_date: Mapped[datetime.datetime] = mapped_column(DateTime)
+    published_date_utc: Mapped[datetime.datetime | None] = mapped_column(DateTime)
     user_rating: Mapped[float] = mapped_column(Float, default=None, nullable=True)
     watched_date: Mapped[datetime.datetime] = mapped_column(DateTime, default=None, nullable=True)
     tmdb_id: Mapped[int] = mapped_column(Integer)
@@ -146,8 +150,22 @@ class LoggedGameSQL(DeclarativeBase):
     title: Mapped[str] = mapped_column(String(128))
     game_year: Mapped[int] = mapped_column(Integer)
     published_date: Mapped[datetime.datetime] = mapped_column(DateTime)
+    published_date_utc: Mapped[datetime.datetime | None] = mapped_column(DateTime)
     user_rating: Mapped[float] = mapped_column(Float, default=None, nullable=True)
     url: Mapped[str] = mapped_column(String(512))
     poster_url: Mapped[str] = mapped_column(String(512))
 
     user: Mapped["UserSQL"] = relationship(back_populates="logged_games")
+
+
+class MediaNotificationSQL(DeclarativeBase):
+    """A pending Discord message for a tracked account and destination."""
+
+    __tablename__ = "media_notifications"
+    __table_args__ = (Index("ix_media_notifications_service_channel", "service", "channel_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service: Mapped[str] = mapped_column(String(16))
+    channel_id: Mapped[int]
+    discord_id: Mapped[int]
+    embeds: Mapped[list[dict[str, Any]]] = mapped_column(JSON)

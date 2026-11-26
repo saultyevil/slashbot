@@ -1,9 +1,34 @@
+import datetime
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy.orm import InstrumentedAttribute
 
 from slashbot.database.base_sql import BaseDatabaseSQL
-from slashbot.database.models import LoggedGameSQL, ReminderSQL, UserSQL, WatchedMovieSQL
+from slashbot.database.models import LoggedGameSQL, MediaNotificationSQL, ReminderSQL, UserSQL, WatchedMovieSQL
+
+type MediaEntry = WatchedMovieSQL | LoggedGameSQL
+type PublicationKey = tuple[datetime.datetime, str]
+
+
+@dataclass(frozen=True)
+class MediaAccount:
+    """A linked feed account and its Discord recipient."""
+
+    user_id: int
+    username: str
+    discord_id: int
+
+
+@dataclass(frozen=True)
+class MediaPublicationHistory:
+    """Latest stored timestamps and matching legacy entries for the current feed."""
+
+    latest: set[PublicationKey]
+    utc: bool
+    legacy_matches: set[PublicationKey]
 
 
 class DatabaseSQL(BaseDatabaseSQL):
@@ -155,84 +180,82 @@ class DatabaseSQL(BaseDatabaseSQL):
         user = await self.query(UserSQL, getattr(UserSQL, field) == value)
         return user if user else None
 
-    async def get_backloggd_usernames(self) -> list[UserSQL]:
-        """Get a list of users with Backloggd accounts using query.
+    async def get_backloggd_accounts(self) -> list[MediaAccount]:
+        """Find linked Backloggd accounts."""
+        return await self._get_media_accounts(UserSQL.backloggd_username)
 
-        Returns
-        -------
-        list[UserSQL]
-            A list of users with a Backloggd account.
+    async def get_letterboxd_accounts(self) -> list[MediaAccount]:
+        """Find linked Letterboxd accounts."""
+        return await self._get_media_accounts(UserSQL.letterboxd_username)
 
-        """
-        usernames = await self.query(UserSQL, UserSQL.backloggd_username != None)  # noqa: E711
-        if not isinstance(usernames, list | None):
-            usernames = [usernames]
-        return usernames
-
-    async def get_letterboxd_usernames(self) -> list[UserSQL]:
-        """Get a list of users with Letterboxd accounts using query.
-
-        Returns
-        -------
-        list[UserSQL]
-            A list of users with a Letterboxd account.
-
-        """
-        usernames = await self.query(UserSQL, UserSQL.letterboxd_username != None)  # noqa: E711
-        if not isinstance(usernames, list | None):
-            usernames = [usernames]
-        return usernames
-
-    async def get_last_movie_for_letterboxd_user(self, username: str) -> WatchedMovieSQL | None:
-        """Get the last movie a user logged on Letterboxd using query.
-
-        Parameters
-        ----------
-        username : str
-            The Letterboxd username of the user.
-
-        Returns
-        -------
-        WatchedMovieSQL | None
-            The most recent watched movie, or None if not found.
-
-        """
+    async def _get_media_accounts(self, account_field: InstrumentedAttribute[str]) -> list[MediaAccount]:
         async with self._get_async_session() as session:
-            return (
-                await session.execute(
-                    select(WatchedMovieSQL)
-                    .join(UserSQL, WatchedMovieSQL.user_id == UserSQL.id)
-                    .where(UserSQL.letterboxd_username == username)
-                    .order_by(
-                        WatchedMovieSQL.published_date.desc(),
-                    )
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            rows = await session.execute(
+                select(UserSQL.id, account_field, UserSQL.discord_id).where(account_field != "").order_by(UserSQL.id)
+            )
+            return [MediaAccount(user_id, username, discord_id) for user_id, username, discord_id in rows]
 
-    async def get_last_game_for_backloggd_user(self, username: str) -> LoggedGameSQL | None:
-        """Get the last game a user logged on Backloggd using query.
+    async def get_movie_publication_history(
+        self, account: MediaAccount, feed_keys: set[PublicationKey]
+    ) -> MediaPublicationHistory:
+        """Return the stored publication cutoff for a Letterboxd account."""
+        return await self._get_media_publication_history(WatchedMovieSQL, account, feed_keys)
 
-        Parameters
-        ----------
-        username : str
-            The Backloggd username of the user.
+    async def get_game_publication_history(
+        self, account: MediaAccount, feed_keys: set[PublicationKey]
+    ) -> MediaPublicationHistory:
+        """Return the stored publication cutoff for a Backloggd account."""
+        return await self._get_media_publication_history(LoggedGameSQL, account, feed_keys)
 
-        Returns
-        -------
-        LoggedGameSQL | None
-            The most recent logged game, or None if not found.
-
-        """
+    async def _get_media_publication_history(
+        self,
+        model: type[WatchedMovieSQL] | type[LoggedGameSQL],
+        account: MediaAccount,
+        feed_keys: set[PublicationKey],
+    ) -> MediaPublicationHistory:
+        """Use UTC rows when present and identify known legacy entries in the feed."""
+        entries = select(model.published_date, model.url).where(
+            model.user_id == account.user_id, model.username == account.username
+        )
         async with self._get_async_session() as session:
-            return (
-                await session.execute(
-                    select(LoggedGameSQL)
-                    .join(UserSQL, LoggedGameSQL.user_id == UserSQL.id)
-                    .where(UserSQL.backloggd_username == username)
-                    .order_by(
-                        LoggedGameSQL.published_date.desc(),
-                    )
-                    .limit(1)
+            for utc, date_column in ((True, model.published_date_utc), (False, model.published_date)):
+                latest_date = entries.with_only_columns(func.max(date_column)).correlate(None).scalar_subquery()
+                rows = await session.execute(
+                    entries.with_only_columns(date_column, model.url).where(date_column == latest_date)
                 )
-            ).scalar_one_or_none()
+                latest = {(published_date, url) for published_date, url in rows if published_date is not None}
+                if not latest:
+                    continue
+                if not feed_keys:
+                    return MediaPublicationHistory(latest, utc=utc, legacy_matches=set())
+                rows = await session.execute(
+                    entries.where(
+                        model.published_date_utc.is_(None), tuple_(model.published_date, model.url).in_(feed_keys)
+                    )
+                )
+                return MediaPublicationHistory(latest, utc=utc, legacy_matches=set(rows.tuples()))
+        return MediaPublicationHistory(set(), utc=True, legacy_matches=set())
+
+    async def record_media_entries(
+        self, entries: Sequence[MediaEntry], notifications: list[MediaNotificationSQL]
+    ) -> None:
+        """Commit discovered entries and their pending notifications together."""
+        async with self._get_async_session() as session, session.begin():
+            session.add_all(entries)
+            session.add_all(notifications)
+
+    async def get_pending_media_notifications(self, service: str, channel_ids: list[int]) -> list[MediaNotificationSQL]:
+        """Load pending messages for the run's channels in insertion order."""
+        async with self._get_async_session() as session:
+            return list(
+                await session.scalars(
+                    select(MediaNotificationSQL)
+                    .where(MediaNotificationSQL.service == service, MediaNotificationSQL.channel_id.in_(channel_ids))
+                    .order_by(MediaNotificationSQL.id)
+                )
+            )
+
+    async def remove_media_notifications(self, notification_ids: list[int]) -> None:
+        """Remove messages after delivery or when the recipient is ineligible."""
+        async with self._get_async_session() as session, session.begin():
+            await session.execute(delete(MediaNotificationSQL).where(MediaNotificationSQL.id.in_(notification_ids)))
