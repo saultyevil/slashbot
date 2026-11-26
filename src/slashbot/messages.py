@@ -1,11 +1,9 @@
 import disnake
 
 from slashbot.logger import Logger
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 LOGGER = Logger(prepend_msg="[Messages]")
-
-MAX_MESSAGE_LENGTH = BotSettings.discord.max_chars
 
 
 async def is_reply_to_slash_command_response(message: disnake.Message) -> bool:
@@ -87,7 +85,7 @@ async def send_message_to_channel(
 ) -> list[disnake.Message]:
     """Send a message to the channel associated with a Discord object.
 
-    If message exceeds MAX_MESSAGE_LENGTH, it is split into chunks via
+    If the message exceeds the configured character limit, it is split via
     `split_text_into_chunks` and sent as multiple consecutive messages.
     The author mention is prepended to the first chunk only.
 
@@ -118,7 +116,8 @@ async def send_message_to_channel(
         return sent
 
     sent_messages = []
-    chunks = split_text_into_chunks(message, MAX_MESSAGE_LENGTH) if len(message) > MAX_MESSAGE_LENGTH else [message]
+    max_length = get_settings().discord.max_chars
+    chunks = split_text_into_chunks(message, max_length) if len(message) > max_length else [message]
     if len(chunks) > 1:
         for i, chunk in enumerate(chunks):
             if i == 0:

@@ -1,11 +1,6 @@
-import os
-
 import pytest
 
 from slashbot.llm import LLM, LLMInput, TextInput
-from slashbot.settings import BotSettings
-
-BotSettings.keys.claude = os.getenv("BOT_ANTHROPIC_API_KEY")
 
 
 @pytest.mark.asyncio

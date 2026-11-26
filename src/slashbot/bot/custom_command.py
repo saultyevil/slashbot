@@ -1,15 +1,15 @@
-import logging
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+from disnake import ApplicationCommandInteraction
 from disnake.ext import commands
 
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
-COOLDOWN_USER = commands.BucketType.user
-COOLDOWN_STANDARD = BotSettings.cooldown.standard
-COOLDOWN_RATE = BotSettings.cooldown.rate
-LOGGER = logging.getLogger(BotSettings.logging.logger_name)
+
+def _command_cooldown(_interaction: ApplicationCommandInteraction) -> commands.Cooldown:
+    settings = get_settings().cooldown
+    return commands.Cooldown(settings.rate, settings.standard)
 
 
 def slash_command_with_cooldown(
@@ -43,7 +43,7 @@ def slash_command_with_cooldown(
             Decorated function.
 
         """
-        func = commands.cooldown(COOLDOWN_RATE, COOLDOWN_STANDARD, COOLDOWN_USER)(func)
+        func = commands.dynamic_cooldown(_command_cooldown, commands.BucketType.user)(func)
         return commands.slash_command(**kwargs)(func)
 
     return decorator

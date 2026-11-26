@@ -6,9 +6,9 @@ from typing import Any
 
 from pyinstrument import Profiler
 
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
-file_handler = logging.FileHandler("logs/profile.log")
+file_handler = logging.FileHandler("logs/profile.log", delay=True)
 file_handler.setFormatter(logging.Formatter("%(asctime)s | %(message)s"))
 _profiler_logger = logging.getLogger("ProfilerLogger")
 _profiler_logger.handlers.clear()
@@ -29,14 +29,14 @@ def profile(func: Callable) -> Callable:
 
     Creates a fresh Profiler instance for each call, so overlapping or
     concurrent invocations of the decorated function do not interfere
-    with one another. Has no effect when BotSettings.logging.enable_profiling is
-    False. Works with both async and synchronous functions.
+    with one another. Works with both async and synchronous functions when
+    profiling is enabled in the bot settings.
     """
     if inspect.iscoroutinefunction(func):
 
         @functools.wraps(func)
         async def _profile_async(*args: Any, **kwargs: dict[str, Any]) -> Any:
-            if not BotSettings.logging.enable_profiling:
+            if not get_settings().logging.enable_profiling:
                 return await func(*args, **kwargs)
             profiler = Profiler(async_mode="enabled")
             profiler.start()
@@ -50,7 +50,7 @@ def profile(func: Callable) -> Callable:
 
     @functools.wraps(func)
     def _profile_sync(*args: Any, **kwargs: dict[str, Any]) -> Any:
-        if not BotSettings.logging.enable_profiling:
+        if not get_settings().logging.enable_profiling:
             return func(*args, **kwargs)
         profiler = Profiler()
         profiler.start()

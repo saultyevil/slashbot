@@ -15,7 +15,7 @@ from slashbot.llm import ImageInput, LLMInput, TextInput, VideoInput, load_promp
 from slashbot.llm.models import LLMResponse
 from slashbot.messages import is_reply_to_slash_command_response, send_message_to_channel
 from slashbot.profiler import profile
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 from .channel import Channel, Channels
 from .chat import Chats
@@ -43,9 +43,10 @@ class ChatBot(CustomCog):
         """
         super().__init__(bot)
 
-        default_prompt = load_prompt(BotSettings.cogs.chatbot.default_chat_prompt)
-        self.chats = Chats(BotSettings.cogs.chatbot.default_model, default_prompt.prompt)
-        self.channels = Channels(BotSettings.cogs.chatbot.default_model)
+        settings = get_settings().cogs.chatbot
+        default_prompt = load_prompt(settings.default_chat_prompt)
+        self.chats = Chats(settings.default_model, default_prompt.prompt)
+        self.channels = Channels(settings.default_model)
 
         self._lock = asyncio.Lock()
 
@@ -81,7 +82,7 @@ class ChatBot(CustomCog):
         Ignores messages from bots. Ignores replies to slash command responses
         unless the bot is explicitly mentioned. Responds directly when
         mentioned or messaged in a DM; otherwise responds randomly according to
-        BotSettings.cogs.chatbot.random_response_chance.
+        the configured random response chance.
 
         Parameters
         ----------
@@ -243,7 +244,7 @@ class ChatBot(CustomCog):
     async def _get_images_in_message(self, message: disnake.Message) -> list[ImageInput]:
         """Extract image attachments and embeds from a Discord message.
 
-        When BotSettings.cogs.chatbot.prefer_image_urls is False, each
+        When the chatbot's `prefer_image_urls` setting is False, each
         image is downloaded and base64-encoded in place. Failures are
         ignored so that a single bad URL does not abort the whole response.
 
@@ -265,7 +266,7 @@ class ChatBot(CustomCog):
         for url in image_urls:
             image = ImageInput(url)
 
-            if not BotSettings.cogs.chatbot.prefer_image_urls:
+            if not get_settings().cogs.chatbot.prefer_image_urls:
                 try:
                     await image.download_and_encode()
                 except Exception as exc:  # noqa: BLE001

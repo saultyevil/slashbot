@@ -13,7 +13,7 @@ from slashbot.llm.models import (
     TextInput,
     VideoInput,
 )
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 from .abstract_client import AbstractClient
 
@@ -37,7 +37,7 @@ class ClaudeClient(AbstractClient):
         super().__init__(**kwargs)
 
         self.provider = "anthropic"
-        self._client = AsyncAnthropic(api_key=BotSettings.keys.claude)
+        self._client = AsyncAnthropic(api_key=get_settings().keys.claude)
 
     ## private member functions
 
@@ -166,7 +166,7 @@ class ClaudeClient(AbstractClient):
                 model=model,
                 messages=content,  # type: ignore
                 thinking={"type": "disabled"},
-                max_tokens=BotSettings.cogs.chatbot.max_output_tokens,
+                max_tokens=get_settings().cogs.chatbot.max_output_tokens,
                 system=system_prompt if system_prompt else Omit(),
             )
         except Exception as exc:

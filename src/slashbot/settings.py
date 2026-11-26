@@ -1,6 +1,6 @@
 import os
-import sys
 import tomllib
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -476,14 +476,14 @@ class KeyStore(BaseModel):
 
     """
 
-    run_token: str | None = os.getenv("BOT_RUN_TOKEN")
-    development_token: str | None = os.getenv("BOT_DEVELOPMENT_TOKEN")
-    openai: str | None = os.getenv("BOT_OPENAI_API_KEY")
-    openweathermap: str | None = os.getenv("BOT_OWM_API_KEY")
-    google: str | None = os.getenv("BOT_GOOGLE_API_KEY")
-    wolframalpha: str | None = os.getenv("BOT_WOLFRAM_API_KEY")
-    gemini: str | None = os.getenv("BOT_GEMINI_API_KEY")
-    claude: str | None = os.getenv("BOT_ANTHROPIC_API_KEY")
+    run_token: str | None = Field(default_factory=lambda: os.getenv("BOT_RUN_TOKEN"))
+    development_token: str | None = Field(default_factory=lambda: os.getenv("BOT_DEVELOPMENT_TOKEN"))
+    openai: str | None = Field(default_factory=lambda: os.getenv("BOT_OPENAI_API_KEY"))
+    openweathermap: str | None = Field(default_factory=lambda: os.getenv("BOT_OWM_API_KEY"))
+    google: str | None = Field(default_factory=lambda: os.getenv("BOT_GOOGLE_API_KEY"))
+    wolframalpha: str | None = Field(default_factory=lambda: os.getenv("BOT_WOLFRAM_API_KEY"))
+    gemini: str | None = Field(default_factory=lambda: os.getenv("BOT_GEMINI_API_KEY"))
+    claude: str | None = Field(default_factory=lambda: os.getenv("BOT_ANTHROPIC_API_KEY"))
 
 
 class Settings(BaseModel):
@@ -542,23 +542,12 @@ class Settings(BaseModel):
 
 
 def load_settings() -> Settings:
-    """Load the settings from a TOML file.
-
-    Returns
-    -------
-    Settings
-        The settings from the TOML file, as a Settings object.
-
-    """
+    """Read bot settings from the selected TOML file."""
     config_path = Path(os.getenv("BOT_CONFIG", "./bot-config.toml"))
-    if not config_path.is_file():
-        print(  # noqa: T201
-            f"Failed to load config file defined in $BOT_CONFIG {config_path} or default location",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
     return Settings.from_toml(config_path)
 
 
-BotSettings = load_settings()
+@cache
+def get_settings() -> Settings:
+    """Return the settings for this process, loading them on first use."""
+    return load_settings()

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from slashbot.bot.custom_cog import CustomCog
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 
 class FakeGenerator:
@@ -44,7 +44,7 @@ def _cog(*, use_cache: bool = True) -> SimpleNamespace:
 async def test_populate_fills_cache() -> None:
     cog = _cog()
     await cog._populate_markov_cache()  # noqa: SLF001
-    assert len(cog._markov_sentences["weather"]) == BotSettings.markov.num_pregen_sentences  # noqa: SLF001
+    assert len(cog._markov_sentences["weather"]) == get_settings().markov.num_pregen_sentences  # noqa: SLF001
     # topping up a full cache computes nothing new
     computed = cog.bot.markov_generator.computed
     await cog._populate_markov_cache()  # noqa: SLF001
@@ -63,10 +63,10 @@ async def test_cached_sentence_is_served_without_computing_and_refilled() -> Non
     assert generator.computed == computed  # served straight from the cache
 
     # drain below the limit, then wait for the background refill
-    while len(cog._markov_sentences["weather"]) >= BotSettings.markov.pregenerate_limit:  # noqa: SLF001
+    while len(cog._markov_sentences["weather"]) >= get_settings().markov.pregenerate_limit:  # noqa: SLF001
         cog._get_random_markov_sentence("weather", 1)  # noqa: SLF001
     await cog._markov_refill_task  # noqa: SLF001
-    assert len(cog._markov_sentences["weather"]) == BotSettings.markov.num_pregen_sentences  # noqa: SLF001
+    assert len(cog._markov_sentences["weather"]) == get_settings().markov.num_pregen_sentences  # noqa: SLF001
 
 
 @pytest.mark.asyncio

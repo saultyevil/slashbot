@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import deque
+from collections.abc import Iterable
 from typing import Any
 
 import disnake
@@ -9,9 +10,9 @@ from disnake.ext import tasks
 from disnake.ext.commands import Cog
 
 from slashbot.bot.custom_bot import CustomInteractionBot
-from slashbot.database import DatabaseSQL, DeclarativeBase, UserSQL
+from slashbot.database import UserSQL
 from slashbot.logger import Logger
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 
 class CustomCog(Cog, Logger):
@@ -31,10 +32,11 @@ class CustomCog(Cog, Logger):
         super().__init__(**kwargs)
         Logger.__init__(self)
         self.bot = bot
-        self.db = DatabaseSQL(BotSettings.files.database, DeclarativeBase)
+        self.db = bot.db
         self.markov_seed_words = []
         self._markov_sentences: dict[str, deque[str]] = {}
         self._markov_refill_task: asyncio.Task | None = None
+        self._unloaded = False
 
     # --------------------------------------------------------------------------
 
@@ -42,35 +44,44 @@ class CustomCog(Cog, Logger):
         """Async cog load method.
 
         This initialises:
-            - The database attribute, from the bot/client
             - Pre-generated markov sentences, if enabled
             - Starts all tasks
         """
         self.log_debug("Loading cog")
         try:
             await self.bot.wait_until_ready()
-            self.db = self.bot.db or self.db
-            await self.db.init()
+            if self._unloaded:
+                return
             if self.bot.use_markov_cache and self.markov_seed_words:
                 self.log_info("Generating markov sentence cache")
                 await self._populate_markov_cache()
+            if self._unloaded:
+                return
             self._start_all_tasks()
         except Exception:
             self.log_exception("Failed while loading cog")
             raise
         self.log_info("Loaded cog: %s", self.__cog_name__)
 
+    def cog_unload(self) -> None:
+        """Cancel background work when the cog is unloaded."""
+        self._unloaded = True
+        for task in self._background_loops():
+            task.cancel()
+        if self._markov_refill_task is not None:
+            self._markov_refill_task.cancel()
+
+    def _background_loops(self) -> Iterable[tasks.Loop]:
+        for attr in dir(self):
+            task = getattr(self, attr)
+            if isinstance(task, tasks.Loop):
+                yield task
+
     def _start_all_tasks(self) -> None:
         """Start all tasks in the cog."""
-        for attr in dir(self):
-            task_candidate = getattr(self, attr)
-            if isinstance(task_candidate, tasks.Loop):
-                self.log_debug("Starting task: %s", attr)
-                try:
-                    task_candidate.start()
-                except Exception:
-                    self.log_exception("Failed to start task: %s", attr)
-                    raise
+        for task in self._background_loops():
+            self.log_debug("Starting task: %s", task.coro.__name__)
+            task.start()
 
     async def cog_before_slash_command_invoke(self, inter: disnake.ApplicationCommandInteraction) -> None:
         """Reset the cooldown for some users and servers.
@@ -89,10 +100,10 @@ class CustomCog(Cog, Logger):
             inter.channel.id if inter.channel else None,
         )
         # Servers which don't have a cooldown
-        if inter.guild and inter.guild.id not in BotSettings.cooldown.no_cooldown_servers:
+        if inter.guild and inter.guild.id not in get_settings().cooldown.no_cooldown_servers:
             inter.application_command.reset_cooldown(inter)
         # Users which don't have a cooldown
-        if inter.author.id in BotSettings.cooldown.no_cooldown_users:
+        if inter.author.id in get_settings().cooldown.no_cooldown_users:
             inter.application_command.reset_cooldown(inter)
 
     # --------------------------------------------------------------------------
@@ -123,7 +134,7 @@ class CustomCog(Cog, Logger):
 
         if cache is not None:
             sentences = [cache.popleft() for _ in range(min(amount, len(cache)))]
-            if len(cache) < BotSettings.markov.pregenerate_limit:
+            if len(cache) < get_settings().markov.pregenerate_limit:
                 self._request_markov_cache_refill()
 
         if len(sentences) < amount:
@@ -141,7 +152,7 @@ class CustomCog(Cog, Logger):
         """Top up the cache for every seed word, generating off the event loop."""
         for seed_word in self.markov_seed_words:
             cache = self._markov_sentences.setdefault(seed_word, deque())
-            missing = BotSettings.markov.num_pregen_sentences - len(cache)
+            missing = get_settings().markov.num_pregen_sentences - len(cache)
             if missing > 0:
                 cache.extend(await asyncio.to_thread(self._generate_markov_sentences, seed_word, missing))
         self.log_debug("Markov sentence cache populated for seed words: %s", self.markov_seed_words)

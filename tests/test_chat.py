@@ -1,13 +1,11 @@
-import os
 from unittest.mock import AsyncMock
 
 import pytest
 
 from slashbot.cogs.chatbot.chat import Chat
 from slashbot.llm import InputRole, LLMInput, TextInput
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
-BotSettings.keys.claude = os.getenv("BOT_ANTHROPIC_API_KEY")
 model = "claude-haiku-4-5"
 
 
@@ -45,16 +43,16 @@ async def test_chat_shrinks() -> None:
     chat = Chat("2", model)
 
     # start conversation
-    BotSettings.cogs.chatbot.chat_token_window_size = 1000
+    get_settings().cogs.chatbot.chat_token_window_size = 1000
     await chat.chat("test-user", LLMInput(TextInput("Hello! Say something funny :-).")))
     assert len(chat) == 2
 
     # set window to be small, only the two new messages should be left
-    BotSettings.cogs.chatbot.chat_token_window_size = 10
+    get_settings().cogs.chatbot.chat_token_window_size = 10
     await chat.chat("test-user", LLMInput(TextInput("Hello again! What was your previous joke?")))
     assert len(chat) == 2
 
     # set window to be big again so there should be 4 mesasages now
-    BotSettings.cogs.chatbot.chat_token_window_size = 2048
+    get_settings().cogs.chatbot.chat_token_window_size = 2048
     await chat.chat("test-user", LLMInput(TextInput("What's the capital of France?")))
     assert len(chat) == 4

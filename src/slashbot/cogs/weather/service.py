@@ -11,7 +11,7 @@ from geopy.exc import GeocoderQueryError
 from geopy.location import Location
 
 from slashbot.logger import Logger
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 LOGGER = Logger(prepend_msg="[Weather service]")
 
@@ -282,7 +282,7 @@ class WeatherService:
 
     def __init__(self) -> None:
         """Initialise the service with a Google Maps geocoder."""
-        self._geolocator = GoogleV3(api_key=BotSettings.keys.google, domain="maps.google.co.uk")
+        self._geolocator = GoogleV3(api_key=get_settings().keys.google, domain="maps.google.co.uk")
 
     @staticmethod
     def _extract_fields(payload: dict, fields: str | list[str]) -> dict:
@@ -375,11 +375,11 @@ class WeatherService:
             lat=location.lat,
             lon=location.lon,
             units=api_units,
-            key=BotSettings.keys.openweathermap,
+            key=get_settings().keys.openweathermap,
         )
 
         started = time.perf_counter()
-        redacted_url = url.replace(f"appid={BotSettings.keys.openweathermap}", "appid=[REDACTED]")
+        redacted_url = url.replace(f"appid={get_settings().keys.openweathermap}", "appid=[REDACTED]")
         LOGGER.log_debug("Weather API request: %s", redacted_url)
         try:
             async with httpx.AsyncClient() as client:

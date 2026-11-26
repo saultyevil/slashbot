@@ -15,7 +15,7 @@ from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.bot.custom_cog import CustomCog
 from slashbot.bot.custom_command import slash_command_with_cooldown
 from slashbot.bot.custom_types import ApplicationCommandInteraction
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 JERMA_GIFS = list(Path("data/images").glob("jerma*.gif"))
 
@@ -29,7 +29,7 @@ def restart_bot(arguments: list[str]) -> None:
         Additional arguments to pass to the new process.
 
     """
-    logger = logging.getLogger(BotSettings.logging.logger_name)
+    logger = logging.getLogger(get_settings().logging.logger_name)
     poetry_executable = shutil.which("uv")
     if poetry_executable is None:
         logger.error("Could not find the poetry executable")
@@ -49,7 +49,7 @@ def update_local_repository(branch: str) -> None:
 
     """
     repo = git.Repo(".", search_parent_directories=True)
-    logger = logging.getLogger(BotSettings.logging.logger_name)
+    logger = logging.getLogger(get_settings().logging.logger_name)
     logger.info("Updating repository to branch %s", branch)
     if repo.active_branch != branch:
         target_branch = repo.heads[branch]
@@ -158,7 +158,7 @@ class AdminTools(CustomCog):
         reason = await self._find_entry_in_audit_log(guild, member, action_user, action)
         if reason:
             num_times = await self._count_times_in_audit_log_in_30_day_window(guild, member, action)
-            channel = await self.bot.fetch_channel(BotSettings.discord.channels.idiots)
+            channel = await self.bot.fetch_channel(get_settings().discord.channels.idiots)
             if not isinstance(channel, disnake.TextChannel | disnake.DMChannel):
                 msg = "Trying to send a message to a non-text channel"
                 raise RuntimeError(msg)
@@ -246,12 +246,12 @@ class AdminTools(CustomCog):
         self.log_info("Member %s has been removed from guild %s", member, guild.name)
         if not isinstance(member, disnake.Member):
             return
-        if member.id != BotSettings.discord.users.adam:
+        if member.id != get_settings().discord.users.adam:
             return
         guild = member.guild
-        if guild.id != BotSettings.discord.servers.adult_children:
+        if guild.id != get_settings().discord.servers.adult_children:
             return
-        filter_user = await self.bot.fetch_user(BotSettings.discord.users.seventytwo)
+        filter_user = await self.bot.fetch_user(get_settings().discord.users.seventytwo)
 
         # First check if he has been banned
         banned = await self._check_audit_log_for_action_and_invite(
@@ -278,10 +278,10 @@ class AdminTools(CustomCog):
             The member which has joined.
 
         """
-        if member.id != BotSettings.discord.users.adam:
+        if member.id != get_settings().discord.users.adam:
             return
         guild = member.guild
-        if guild.id != BotSettings.discord.servers.adult_children:
+        if guild.id != get_settings().discord.servers.adult_children:
             return
         if member.id not in self.invite_tasks:
             return
@@ -300,7 +300,7 @@ class AdminTools(CustomCog):
         """
         if not isinstance(message.channel, disnake.TextChannel):
             return
-        if random.random() < BotSettings.cogs.admin.jerma_chance:
+        if random.random() < get_settings().cogs.admin.jerma_chance:
             await message.reply(file=disnake.File(random.choice(JERMA_GIFS)))
 
     @commands.Cog.listener("on_message")
@@ -316,7 +316,7 @@ class AdminTools(CustomCog):
         if message.author.id == self.bot.user.id or self.bot.user in message.mentions:
             self.my_messages.append(message)
 
-        if message.author.id == BotSettings.discord.users.zoomas:
+        if message.author.id == get_settings().discord.users.zoomas:
             await self.send_jerma_gif(message)
 
     @slash_command_with_cooldown(
@@ -392,7 +392,7 @@ class AdminTools(CustomCog):
             into a bool.
 
         """
-        if inter.author.id != BotSettings.discord.users.saultyevil:
+        if inter.author.id != get_settings().discord.users.saultyevil:
             await inter.response.send_message("You don't have permission to use this command.", ephemeral=True)
             return
 
@@ -436,7 +436,7 @@ class AdminTools(CustomCog):
             into a bool.
 
         """
-        if inter.author.id != BotSettings.discord.users.saultyevil:
+        if inter.author.id != get_settings().discord.users.saultyevil:
             await inter.response.send_message("You don't have permission to use this command.", ephemeral=True)
             return
         await inter.response.defer(ephemeral=True)

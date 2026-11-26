@@ -9,7 +9,7 @@ from disnake.ext import commands
 from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.bot.custom_cog import CustomCog
 from slashbot.bot.custom_command import slash_command_with_cooldown
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 
 class Tools(CustomCog):  # pylint: disable=too-many-instance-attributes
@@ -28,7 +28,7 @@ class Tools(CustomCog):  # pylint: disable=too-many-instance-attributes
 
         """
         super().__init__(bot)
-        self.worlfram_alpha_client = wolframalpha.Client(BotSettings.keys.wolframalpha)
+        self.worlfram_alpha_client = wolframalpha.Client(get_settings().keys.wolframalpha)
 
     # Commands -----------------------------------------------------------------
 
@@ -82,7 +82,7 @@ class Tools(CustomCog):  # pylint: disable=too-many-instance-attributes
         )
 
         if not results["@success"]:
-            async with aiofiles.open(BotSettings.files.bad_words, encoding="utf-8") as file_in:
+            async with aiofiles.open(get_settings().files.bad_words, encoding="utf-8") as file_in:
                 bad_word = (await file_in.readlines())[random.randint(0, num_solutions - 1)].strip()
             embed.add_field(
                 name=f"{question}",

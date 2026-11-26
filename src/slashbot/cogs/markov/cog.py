@@ -11,17 +11,10 @@ from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.bot.custom_cog import CustomCog
 from slashbot.bot.custom_command import slash_command_with_cooldown
 from slashbot.markov import MarkovGeneratorType, MarkovTextGenerator
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 if TYPE_CHECKING:
     from slashbot.cogs.message_archive.cog import MessageArchive
-
-# Naive times are interpreted as UTC by disnake, so use the local timezone
-UPDATE_TIME = datetime.time(
-    BotSettings.cogs.markov.update_hour,
-    BotSettings.cogs.markov.update_minute,
-    tzinfo=datetime.datetime.now(datetime.UTC).astimezone().tzinfo,
-)
 
 SEED_WORD_PATTERN = re.compile(r"^\?(?=\S*[^\W_])(\S+)")
 
@@ -46,6 +39,11 @@ class Markov(CustomCog):
         super().__init__(bot)
         self.markov_training_sample = {}
         self.markov_generator = bot.markov_generator
+        settings = get_settings().cogs.markov
+        local_timezone = datetime.datetime.now(datetime.UTC).astimezone().tzinfo
+        self.markov_chain_update_loop.change_interval(
+            time=datetime.time(settings.update_hour, settings.update_minute, tzinfo=local_timezone),
+        )
 
     def generate_sentences(self, seed_word: str | None = None, amount: int = 1) -> list[str]:
         """Generate sentences from the Markov chain.
@@ -79,7 +77,7 @@ class Markov(CustomCog):
             The message to record.
 
         """
-        if not BotSettings.markov.enable_markov_training:
+        if not get_settings().markov.enable_markov_training:
             return
         if message.author.bot:
             return
@@ -120,7 +118,7 @@ class Markov(CustomCog):
         # messages starting with ? are handled by the seed word listener
         if message.content.lstrip().startswith("?") or self.markov_generator is None:
             return
-        if random.random() >= BotSettings.cogs.markov.random_response_chance:  # noqa: S311
+        if random.random() >= get_settings().cogs.markov.random_response_chance:  # noqa: S311
             return
         async with message.channel.typing():
             sentences = await asyncio.to_thread(self.generate_sentences, None, 1)
@@ -137,7 +135,7 @@ class Markov(CustomCog):
             The payload containing the message.
 
         """
-        if not BotSettings.markov.enable_markov_training:
+        if not get_settings().markov.enable_markov_training:
             return
 
         message = payload.cached_message
@@ -193,10 +191,10 @@ class Markov(CustomCog):
         sentences = await asyncio.to_thread(self.generate_sentences, seed_word, 1)
         await inter.edit_original_message(content=sentences[0])
 
-    @tasks.loop(time=UPDATE_TIME)
+    @tasks.loop()
     async def markov_chain_update_loop(self) -> None:
         """Update the regular chain and rebuild the grouped chain daily."""
-        if not BotSettings.markov.enable_markov_training or not can_train(self.markov_generator):
+        if not get_settings().markov.enable_markov_training or not can_train(self.markov_generator):
             return
 
         archive = cast("MessageArchive | None", self.bot.get_cog("MessageArchive"))

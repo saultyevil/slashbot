@@ -26,3 +26,10 @@ To launch Slashbot in a container in debug mode, use:
 ```bash
 DEBUG=true docker compose up
 ```
+
+To train Markov chains from an existing message archive, pass the database and output directory to the training
+script. The script runs without bot configuration or API keys.
+
+```bash
+uv run python scripts/markov/generate_chain.py /path/to/messages.db /path/to/output
+```

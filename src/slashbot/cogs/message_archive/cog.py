@@ -17,7 +17,7 @@ from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.bot.custom_cog import CustomCog
 from slashbot.database.base_sql import BaseDatabaseSQL
 from slashbot.markov import clean
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 ArchiveBase = declarative_base()
 
@@ -244,7 +244,7 @@ class MessageArchive(CustomCog):
 
         """
         super().__init__(bot)
-        self.store = MessageStore(BotSettings.cogs.message_archive.database_location)
+        self.store = MessageStore(get_settings().cogs.message_archive.database_location)
 
     async def cog_load(self) -> None:
         """Create the database tables before any listener or task can use them."""
@@ -253,6 +253,7 @@ class MessageArchive(CustomCog):
 
     def cog_unload(self) -> None:
         """Close the database when the cog is unloaded."""
+        super().cog_unload()
         asyncio.get_running_loop().create_task(self.store.close())
 
     @staticmethod
@@ -301,7 +302,7 @@ class MessageArchive(CustomCog):
     @tasks.loop(count=1)
     async def backfill_archive(self) -> None:
         """Catch up on messages sent while the bot was not running."""
-        limit = BotSettings.cogs.message_archive.backfill_limit
+        limit = get_settings().cogs.message_archive.backfill_limit
         if limit <= 0:
             return
         total = 0

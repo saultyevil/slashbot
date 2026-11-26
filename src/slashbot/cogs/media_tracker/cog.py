@@ -4,8 +4,9 @@ import disnake
 import feedparser
 from disnake.ext import tasks
 
+from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.bot.custom_cog import CustomCog
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 from .backloggd import BackloggdTracker
 from .letterboxd import LetterboxdTracker
@@ -14,6 +15,13 @@ from .tracker import MediaTracker, PollResult, TrackerRun
 
 class MediaTrackers(CustomCog):
     """Cog for posting when a user has logged media on Letterboxd or Backloggd."""
+
+    def __init__(self, bot: CustomInteractionBot) -> None:
+        """Set the polling intervals from the bot configuration."""
+        super().__init__(bot)
+        interval = get_settings().cogs.media_tracker.update_interval
+        self.check_for_new_watched_movies.change_interval(minutes=interval)
+        self.check_for_new_logged_games.change_interval(minutes=interval)
 
     async def _get_channels(self, channel_ids: list[int], label: str) -> list[disnake.TextChannel]:
         """Get compatible text channels for a tracker.
@@ -202,7 +210,7 @@ class MediaTrackers(CustomCog):
         adapter = LetterboxdTracker(self.db, self.log_error, self.log_debug)
         return await self._poll_tracker(usernames, adapter.config())
 
-    @tasks.loop(minutes=BotSettings.cogs.media_tracker.update_interval)
+    @tasks.loop()
     async def check_for_new_watched_movies(self) -> None:
         """Periodically check for new logged movies."""
         users = await self.db.get_letterboxd_usernames()
@@ -211,7 +219,7 @@ class MediaTrackers(CustomCog):
             TrackerRun(
                 usernames=[user.letterboxd_username for user in users],
                 username_to_discord_id={user.letterboxd_username: user.discord_id for user in users},
-                channel_ids=BotSettings.cogs.media_tracker.letterboxd_channels,
+                channel_ids=get_settings().cogs.media_tracker.letterboxd_channels,
                 channel_label="movie",
                 tracker=adapter.config(),
                 create_embed=adapter.create_embed,
@@ -240,7 +248,7 @@ class MediaTrackers(CustomCog):
         adapter = BackloggdTracker(self.db, self.log_error, self.log_debug)
         return await self._poll_tracker(usernames, adapter.config())
 
-    @tasks.loop(minutes=BotSettings.cogs.media_tracker.update_interval)
+    @tasks.loop()
     async def check_for_new_logged_games(self) -> None:
         """Periodically check for new logged games."""
         users = await self.db.get_backloggd_usernames()
@@ -251,7 +259,7 @@ class MediaTrackers(CustomCog):
             TrackerRun(
                 usernames=[user.backloggd_username for user in users],
                 username_to_discord_id={user.backloggd_username: user.discord_id for user in users},
-                channel_ids=BotSettings.cogs.media_tracker.backloggd_channels,
+                channel_ids=get_settings().cogs.media_tracker.backloggd_channels,
                 channel_label="game",
                 tracker=adapter.config(),
                 create_embed=adapter.create_embed,

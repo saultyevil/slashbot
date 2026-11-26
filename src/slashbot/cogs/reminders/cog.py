@@ -11,7 +11,7 @@ from slashbot.bot.custom_cog import CustomCog
 from slashbot.bot.custom_command import slash_command_with_cooldown
 from slashbot.convertors import get_user_reminders
 from slashbot.database import ReminderSQL, UserSQL
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 
 class Reminders(CustomCog):
@@ -28,6 +28,7 @@ class Reminders(CustomCog):
         """
         super().__init__(bot)
         self.my_timezone = datetime.datetime.now(datetime.UTC).astimezone().tzinfo
+        self.check_reminders.change_interval(seconds=get_settings().cogs.reminders.check_period)
 
     # Private methods ----------------------------------------------------------
 
@@ -113,9 +114,7 @@ class Reminders(CustomCog):
 
     # Tasks --------------------------------------------------------------------
 
-    CHECK_PERIOD = BotSettings.cogs.reminders.check_period
-
-    @tasks.loop(seconds=CHECK_PERIOD)
+    @tasks.loop()
     async def check_reminders(self) -> None:
         """Check if any reminders need to be sent wherever needed."""
         dt_now = datetime.datetime.now(tz=datetime.UTC)

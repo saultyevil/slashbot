@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +10,7 @@ import pytest_asyncio
 
 from slashbot.cogs.message_archive.cog import MessageArchive, MessageStore
 from slashbot.markov import train_chain
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 
 @pytest_asyncio.fixture
@@ -284,7 +287,7 @@ async def test_backfill_scans_existing_archive_once(store: MessageStore, monkeyp
         log_exception=lambda *_args: None,
     )
     cog._backfill_channel = lambda *args, **kwargs: MessageArchive._backfill_channel(cog, *args, **kwargs)  # noqa: SLF001
-    monkeypatch.setattr(BotSettings.cogs.message_archive, "backfill_limit", 2)
+    monkeypatch.setattr(get_settings().cogs.message_archive, "backfill_limit", 2)
 
     await MessageArchive.backfill_archive.coro(cog)
     assert channel.seen == 3  # noqa: PLR2004
@@ -306,7 +309,8 @@ async def test_generate_chain_script_from_archive(store: MessageStore, tmp_path:
         await store.upsert(i, text, author_id=1, channel_id=1)
     await store.close()
 
-    script = Path(__file__).parent / "../scripts/markov/generate_chain.py"
+    project = Path(__file__).resolve().parents[1]
+    script = project / "scripts/markov/generate_chain.py"
     spec = importlib.util.spec_from_file_location("generate_chain", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -323,10 +327,23 @@ async def test_generate_chain_script_from_archive(store: MessageStore, tmp_path:
     with pytest.raises(FileNotFoundError):
         await asyncio.to_thread(module.load_training_data, tmp_path / "missing.db")
 
-    await asyncio.to_thread(module.train, custom_database, tmp_path / "out", state_size=1)
-    with (tmp_path / "out" / "chain.pickle").open("rb") as f:
+    env = os.environ.copy()
+    env.pop("BOT_CONFIG", None)
+    env["PYTHONPATH"] = str(project / "src")
+    result = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, str(script), str(custom_database), "out", "--state-size", "1"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    with (tmp_path / "out" / "chain-1.pickle").open("rb") as f:
         regular_chain = pickle.load(f)  # noqa: S301
-    with (tmp_path / "out" / "chain_grouped.pickle").open("rb") as f:
+    with (tmp_path / "out" / "chain_grouped-1.pickle").open("rb") as f:
         grouped_chain = pickle.load(f)  # noqa: S301
     assert regular_chain.state_size == grouped_chain.state_size == 1
     assert "the" not in regular_chain.model[("mat",)]

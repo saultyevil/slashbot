@@ -1,17 +1,15 @@
 import asyncio
-import threading
-from pathlib import Path
 
 import disnake
 import yaml
 from disnake.ext import tasks
 from pydantic import BaseModel, Field, field_validator
+from watchdog.observers import Observer
 
-import slashbot.watchers
 from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.bot.custom_cog import CustomCog
 from slashbot.clock import calculate_seconds_until
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 from slashbot.watchers import ScheduledPostWatcher
 
 
@@ -101,8 +99,29 @@ class ScheduledPosts(CustomCog):
         super().__init__(bot)
 
         self.scheduled_posts: list[ScheduledPost] = []
-        self.watch_thread = threading.Thread(target=self.update_posts_on_modify)
-        self.watch_thread.start()
+        self.posts_path = get_settings().files.scheduled_posts.absolute()
+        self.observer = None
+
+    async def cog_load(self) -> None:
+        """Start the post loop and its file watcher."""
+        await super().cog_load()
+        if self._unloaded:
+            return
+        observer = Observer()
+        observer.schedule(
+            ScheduledPostWatcher(self.posts_path, asyncio.get_running_loop(), self.reload_scheduled_posts),
+            path=str(self.posts_path.parent),
+        )
+        observer.start()
+        self.observer = observer
+
+    def cog_unload(self) -> None:
+        """Stop the post loop and its file watcher."""
+        super().cog_unload()
+        if self.observer is not None:
+            self.observer.stop()
+            self.observer.join()
+            self.observer = None
 
     # Private methods ----------------------------------------------------------
 
@@ -127,27 +146,45 @@ class ScheduledPosts(CustomCog):
 
     def get_scheduled_posts(self) -> None:
         """Read in the scheduled posts Json file."""
-        self.log_debug("Loading scheduled posts from %s", BotSettings.files.scheduled_posts)
+        self.log_debug("Loading scheduled posts from %s", self.posts_path)
         try:
-            with Path.open(BotSettings.files.scheduled_posts, encoding="utf-8") as file_in:
+            with self.posts_path.open(encoding="utf-8") as file_in:
                 posts_data = yaml.safe_load(file_in)
         except Exception:
-            self.log_exception("Failed to load scheduled posts from %s", BotSettings.files.scheduled_posts)
+            self.log_exception("Failed to load scheduled posts from %s", self.posts_path)
             raise
+        posts = []
         for post in posts_data:
             try:
-                self.scheduled_posts.append(ScheduledPost(**post))
+                posts.append(ScheduledPost(**post))
             except TypeError as e:
                 self.log_warning("Post '%s' is not valid: %s", post.get("title", "unknown"), e)
                 continue
-        self.log_info("%d scheduled posts loaded from %s", len(self.scheduled_posts), BotSettings.files.scheduled_posts)
+        self.scheduled_posts = posts
+        self.log_info("%d scheduled posts loaded from %s", len(posts), self.posts_path)
         self.order_scheduled_posts_by_soonest()
 
-    def update_posts_on_modify(self) -> None:
+    def reload_scheduled_posts(self) -> None:
         """Reload the posts on file modify."""
-        slashbot.watchers.FILE_OBSERVER.schedule(
-            ScheduledPostWatcher(self), path=str(BotSettings.files.scheduled_posts.parent.absolute())
-        )
+        if self.observer is None:
+            return
+        self.log_info("Scheduled-post file changed; reloading posts")
+        try:
+            self.get_scheduled_posts()
+        except Exception:  # noqa: BLE001
+            self.log_exception("Failed to reload scheduled posts")
+            return
+        task = self.post_loop.get_task()
+        if task is None or task.done():
+            self.post_loop.start()
+            return
+
+        def restart_after_cancel(_task: asyncio.Task[None]) -> None:
+            if self.observer is not None and not self.post_loop.is_running():
+                self.post_loop.start()
+
+        task.add_done_callback(restart_after_cancel)
+        self.post_loop.cancel()
 
     # Task ---------------------------------------------------------------------
 

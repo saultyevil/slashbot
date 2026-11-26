@@ -9,7 +9,7 @@ from disnake.ext import commands
 from slashbot.bot.custom_cog import CustomCog
 from slashbot.bot.custom_command import slash_command_with_cooldown
 from slashbot.errors import deferred_error_response
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 
 class Spam(CustomCog):
@@ -25,7 +25,7 @@ class Spam(CustomCog):
             The interaction to possibly remove the cooldown from.
 
         """
-        async with aiofiles.open(BotSettings.files.bad_words, encoding="utf-8") as file_in:
+        async with aiofiles.open(get_settings().files.bad_words, encoding="utf-8") as file_in:
             bad_words = await file_in.readlines()
         bad_word = random.choice(bad_words).strip()
         await inter.response.send_message(f"{bad_word.capitalize()}.")
@@ -59,7 +59,7 @@ class Spam(CustomCog):
             The interaction to possibly remove the cooldown from.
 
         """
-        async with aiofiles.open(BotSettings.files.god_words, encoding="utf-8") as file_in:
+        async with aiofiles.open(get_settings().files.god_words, encoding="utf-8") as file_in:
             oracle_words = await file_in.readlines()
 
         await inter.response.send_message(

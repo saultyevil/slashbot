@@ -17,10 +17,8 @@ from slashbot.llm import (
     load_prompt,
 )
 from slashbot.logger import Logger
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
-SETTINGS = BotSettings.cogs.chatbot
-DEFAULT_SYSTEM_PROMPT = load_prompt(SETTINGS.default_chat_prompt)
 USER_CONVERSATION_CONTEXT_PROMPT = """Each user message is prefixed with their username in the format
 "Username [Timestamp of message]: message". You **SHOULD NOT** respond in this format. Only respond with your actual
 response with no metadata, such as what is sent to you.
@@ -72,7 +70,7 @@ class Chat(Logger):
         """Create an LLM chat."""
         super().__init__(**kwargs, prepend_msg=f"[Chat {chat_id}]")
 
-        self._prompt: str = system_prompt if system_prompt else DEFAULT_SYSTEM_PROMPT.prompt
+        self._prompt = system_prompt or load_prompt(get_settings().cogs.chatbot.default_chat_prompt).prompt
 
         self.chat_id: str = chat_id
         self.llm: LLM = LLM(model, self._combined_system_prompt)
@@ -125,14 +123,15 @@ class Chat(Logger):
 
     async def shrink_images_to_window(self) -> None:
         """Remove images from the oldest messages until the chat is within the maximum allowed images."""
+        max_images = get_settings().cogs.chatbot.max_images_in_window
         total_images = sum(len(message.images) for message in self.messages)
-        if total_images <= SETTINGS.max_images_in_window:
+        if total_images <= max_images:
             return
 
         images_removed = 0
 
         for message in self.messages:
-            if total_images - images_removed <= SETTINGS.max_images_in_window:
+            if total_images - images_removed <= max_images:
                 break
             if message.images:
                 images_removed += len(message.images)
@@ -145,7 +144,8 @@ class Chat(Logger):
 
     async def shrink_messages_to_token_window(self) -> None:
         """Remove messages which take the chat over the context window."""
-        if self.tokens <= SETTINGS.chat_token_window_size:
+        window_size = get_settings().cogs.chatbot.chat_token_window_size
+        if self.tokens <= window_size:
             return
 
         tokens_removed = 0
@@ -154,7 +154,7 @@ class Chat(Logger):
 
         # this makes the asssumption to chat is *always* user -> assistant -> user -> assistant
         # and etc. If it's not like this, then oh well. I'm sure it'll be fine.
-        while self.tokens > SETTINGS.chat_token_window_size and len(self) - 2 >= num_to_keep:
+        while self.tokens > window_size and len(self) - 2 >= num_to_keep:
             for _ in range(2):
                 message = self.messages.remove_message(0)
                 tokens_removed += message.tokens

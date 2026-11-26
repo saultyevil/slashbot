@@ -6,10 +6,11 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 USER_LOG_HANDLER_NAME = "userLogFile"
 DEBUG_FILE_LOG_HANDLER_NAME = "debugLogFile"
+_logger = logging.getLogger("slashbot")
 
 
 class ConditionalFormatter(logging.Formatter):
@@ -48,13 +49,15 @@ def setup_logging() -> None:
     part of the Logger class below because you end up with multiple handlers on
     one logger and this was the cleaner way to do it.
     """
-    logger = logging.getLogger(BotSettings.logging.logger_name)
-    configured_handler_names = {handler.name for handler in logger.handlers}
+    global _logger  # noqa: PLW0603
+    settings = get_settings()
+    _logger = logging.getLogger(settings.logging.logger_name)
+    configured_handler_names = {handler.name for handler in _logger.handlers}
     required_handler_names = {"console", USER_LOG_HANDLER_NAME, DEBUG_FILE_LOG_HANDLER_NAME}
     if configured_handler_names >= required_handler_names:
-        logger.debug("Logging is already configured")
+        _logger.debug("Logging is already configured")
         return
-    logger.setLevel(logging.DEBUG)
+    _logger.setLevel(logging.DEBUG)
     formatter = logging.Formatter(
         "%(asctime)s | %(levelname)8s | %(message)s",
         "%Y-%m-%d %H:%M:%S",
@@ -64,10 +67,10 @@ def setup_logging() -> None:
     console_handler.setFormatter(formatter)
     console_handler.setLevel(logging.INFO)
     console_handler.set_name("console")
-    logger.addHandler(console_handler)
+    _logger.addHandler(console_handler)
 
     file_handler = FileHandler(
-        filename=BotSettings.logging.log_location,
+        filename=settings.logging.log_location,
         mode="w",
         encoding="utf-8",
     )
@@ -79,10 +82,10 @@ def setup_logging() -> None:
     )
     file_handler.setLevel(logging.INFO)
     file_handler.set_name(USER_LOG_HANDLER_NAME)
-    logger.addHandler(file_handler)
+    _logger.addHandler(file_handler)
 
     debug_handler = RotatingFileHandler(
-        filename=Path(BotSettings.logging.log_location).parent / "slashbot-debug.log",
+        filename=Path(settings.logging.log_location).parent / "slashbot-debug.log",
         mode="a",
         encoding="utf-8",
         maxBytes=10485760,  # 10 MB
@@ -91,10 +94,10 @@ def setup_logging() -> None:
     debug_handler.setFormatter(formatter)
     debug_handler.setLevel(logging.DEBUG)
     debug_handler.set_name(DEBUG_FILE_LOG_HANDLER_NAME)
-    logger.addHandler(debug_handler)
+    _logger.addHandler(debug_handler)
 
-    logger.info("Loaded config file %s", BotSettings.config_file)
-    logger.debug("Configured console, user-log, and debug-log handlers")
+    _logger.info("Loaded config file %s", settings.config_file)
+    _logger.debug("Configured console, user-log, and debug-log handlers")
 
 
 class Logger:
@@ -111,7 +114,6 @@ class Logger:
             The message to append to the message.
 
         """
-        self._logger = logging.getLogger(BotSettings.logging.logger_name)
         self._prepend = prepend_msg.strip()
         self._append = append_msg.strip()
         self._cog_name = f"[{self.__cog_name__}.Cog] " if hasattr(self, "__cog_name__") else ""  # type: ignore
@@ -154,7 +156,7 @@ class Logger:
         return first + middle_trimmed + last
 
     def _get_file_handler(self) -> logging.FileHandler:
-        handler = next((x for x in self._logger.handlers if x.name == USER_LOG_HANDLER_NAME), None)
+        handler = next((x for x in _logger.handlers if x.name == USER_LOG_HANDLER_NAME), None)
         if handler is None:
             msg = f"Unable to find `{USER_LOG_HANDLER_NAME}` in logger"
             raise ValueError(msg)
@@ -172,7 +174,7 @@ class Logger:
         if self._append:
             stripped_msg = stripped_msg + " "
 
-        self._logger.log(
+        _logger.log(
             level,
             "%s%s%s%s",
             self._cog_name,
@@ -256,7 +258,7 @@ class Logger:
             The logging output level.
 
         """
-        for handler in self._logger.handlers:
+        for handler in _logger.handlers:
             if handler.name not in [USER_LOG_HANDLER_NAME, DEBUG_FILE_LOG_HANDLER_NAME]:
                 handler.setLevel(level)
 
@@ -283,7 +285,7 @@ class Logger:
         if not error_lines:
             return ""
 
-        return self._truncate_error_block(error_lines, limit=BotSettings.discord.max_chars)
+        return self._truncate_error_block(error_lines, limit=get_settings().discord.max_chars)
 
 
 logger = Logger()

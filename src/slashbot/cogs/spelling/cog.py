@@ -13,9 +13,7 @@ from slashbot.bot.custom_command import slash_command_with_cooldown
 from slashbot.clock import calculate_seconds_until
 from slashbot.cogs.spelling.dictionary import add_word, load_words, remove_word, save_words
 from slashbot.cogs.spelling.processing import UserSpellCheck, cleanup_message, get_incorrect_words, join_list_into_csv
-from slashbot.settings import BotSettings
-
-SPELLING_GUILDS = [int(guild_id) for guild_id in BotSettings.cogs.spelling.servers]
+from slashbot.settings import get_settings
 
 
 class Spelling(CustomCog):
@@ -36,6 +34,9 @@ class Spelling(CustomCog):
 
         """
         super().__init__(bot)
+        guild_ids = tuple(int(guild_id) for guild_id in get_settings().cogs.spelling.servers)
+        self.add_word_to_dict.guild_ids = guild_ids
+        self.remove_word_from_dict.guild_ids = guild_ids
         self.incorrect_spellings = defaultdict(lambda: defaultdict(lambda: UserSpellCheck(0, [])))
         self.spellchecker = SpellChecker(case_sensitive=False)
         self.custom_words = self.get_custom_words()
@@ -52,9 +53,9 @@ class Spelling(CustomCog):
 
         """
         try:
-            return load_words(Path(BotSettings.cogs.spelling.custom_dictionary))
+            return load_words(Path(get_settings().cogs.spelling.custom_dictionary))
         except OSError:
-            self.log_exception("No dictionary found at %s", BotSettings.cogs.spelling.custom_dictionary)
+            self.log_exception("No dictionary found at %s", get_settings().cogs.spelling.custom_dictionary)
             return []
 
     def _get_checked_words(self, message: disnake.Message) -> list[str]:
@@ -87,9 +88,9 @@ class Spelling(CustomCog):
             Whether spelling checks are enabled for the message author and guild.
 
         """
-        if not BotSettings.cogs.spelling.enabled or not message.guild or message.author.bot:
+        if not get_settings().cogs.spelling.enabled or not message.guild or message.author.bot:
             return False
-        guild_settings = BotSettings.cogs.spelling.servers.get(str(message.guild.id))
+        guild_settings = get_settings().cogs.spelling.servers.get(str(message.guild.id))
         return guild_settings is not None and message.author.id in guild_settings["users"]
 
     def _record_spellings(self, guild_id: str, user_id: int, words: list[str]) -> None:
@@ -183,7 +184,7 @@ class Spelling(CustomCog):
         if not embeds:
             return
 
-        channel = await self.bot.fetch_channel(BotSettings.cogs.spelling.servers[guild_id]["post_channel"])
+        channel = await self.bot.fetch_channel(get_settings().cogs.spelling.servers[guild_id]["post_channel"])
         if not isinstance(channel, disnake.TextChannel | disnake.DMChannel):
             self.log_warning("Spelling summary has invalid channel %s for guild %s", channel, guild_id)
             return
@@ -220,7 +221,7 @@ class Spelling(CustomCog):
 
         The summary will be in a single message. This will run everyday at 5pm.
         """
-        if not BotSettings.cogs.spelling.enabled:
+        if not get_settings().cogs.spelling.enabled:
             return
 
         sleep_time = calculate_seconds_until(weekday=-1, hour=17, minute=0, frequency_days=1)
@@ -243,7 +244,6 @@ class Spelling(CustomCog):
     @slash_command_with_cooldown(
         name="add_word_to_dict",
         description="Add a word to the custom dictionary for the spelling summary",
-        guild_ids=SPELLING_GUILDS,
     )
     async def add_word_to_dict(
         self,
@@ -269,7 +269,7 @@ class Spelling(CustomCog):
         if word_lower is None:
             await inter.response.send_message(f"The word '{word}' is already in the dictionary.", ephemeral=True)
             return
-        save_words(Path(BotSettings.cogs.spelling.custom_dictionary), self.custom_words)
+        save_words(Path(get_settings().cogs.spelling.custom_dictionary), self.custom_words)
 
         await inter.response.send_message(f"Added '{word_lower}' to dictionary.", ephemeral=True)
         self.log_info("Added spelling dictionary word: user=%s word_length=%d", inter.author.id, len(word_lower))
@@ -277,7 +277,6 @@ class Spelling(CustomCog):
     @slash_command_with_cooldown(
         name="remove_word_from_dict",
         description="Remove a word from the custom dictionary for the spelling summary",
-        guild_ids=SPELLING_GUILDS,
     )
     async def remove_word_from_dict(
         self,
@@ -303,7 +302,7 @@ class Spelling(CustomCog):
         if word_lower is None:
             await inter.response.send_message(f"The word '{word}' is not in the dictionary.", ephemeral=True)
             return
-        save_words(Path(BotSettings.cogs.spelling.custom_dictionary), self.custom_words)
+        save_words(Path(get_settings().cogs.spelling.custom_dictionary), self.custom_words)
 
         await inter.response.send_message(f"Removed '{word_lower}' from dictionary.", ephemeral=True)
         self.log_info("Removed spelling dictionary word: user=%s word_length=%d", inter.author.id, len(word_lower))

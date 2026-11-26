@@ -9,11 +9,9 @@ from slashbot.llm import (
     load_prompt,
 )
 from slashbot.logger import Logger
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 from .messages import Messages
-
-SETTINGS = BotSettings.cogs.chatbot
 
 
 class Channel(Logger):
@@ -62,14 +60,15 @@ class Channel(Logger):
 
     def shrink_messages_to_token_window(self) -> None:
         """Remove messages which take the message log over the context window."""
-        if self.tokens <= SETTINGS.channel_token_window_size:
+        window_size = get_settings().cogs.chatbot.channel_token_window_size
+        if self.tokens <= window_size:
             return
 
         tokens_removed = 0
         messages_removed = 0
         num_to_keep = 1
 
-        while self.tokens > SETTINGS.channel_token_window_size and len(self) - 1 > num_to_keep:
+        while self.tokens > window_size and len(self) - 1 > num_to_keep:
             message = self.messages.remove_message(0)
             tokens_removed += message.tokens
             messages_removed += 1

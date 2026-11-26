@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.exc import DatabaseError
 
-from slashbot.cogs.markov.cog import UPDATE_TIME, Markov
+from slashbot.cogs.markov.cog import Markov
 from slashbot.markov import (
     MarkovGeneratorType,
     MarkovTextGenerator,
@@ -17,7 +17,7 @@ from slashbot.markov import (
     save_chain,
     train_chain,
 )
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 
 def test_markov_generate(markov_model: MarkovTextGenerator) -> None:
@@ -185,12 +185,16 @@ def _message(msg_id: int, content: str, *, bot: bool = False) -> SimpleNamespace
 
 @pytest.fixture
 def training_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(BotSettings.markov, "enable_markov_training", True, raising=False)
+    monkeypatch.setattr(get_settings().markov, "enable_markov_training", True, raising=False)
 
 
-def test_cog_update_time() -> None:
-    assert UPDATE_TIME.hour == BotSettings.cogs.markov.update_hour
-    assert UPDATE_TIME.minute == BotSettings.cogs.markov.update_minute
+def test_cog_update_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = get_settings().cogs.markov
+    monkeypatch.setattr(settings, "update_hour", 8)
+    monkeypatch.setattr(settings, "update_minute", 42)
+    cog = Markov(SimpleNamespace(db=None, markov_generator=None))
+    (update_time,) = cog.markov_chain_update_loop.time
+    assert (update_time.hour, update_time.minute) == (8, 42)
 
 
 @pytest.mark.asyncio
@@ -466,7 +470,7 @@ async def test_random_listener_skips_seed_messages_and_no_chain(
 
 def test_markov_cog_settings() -> None:
     """The configured settings are valid."""
-    settings = BotSettings.cogs.markov
+    settings = get_settings().cogs.markov
     assert 0.0 <= settings.random_response_chance <= 1.0
     assert 0 <= settings.update_hour <= 23  # noqa: PLR2004
 

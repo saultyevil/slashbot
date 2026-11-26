@@ -11,7 +11,9 @@ import argparse
 import asyncio
 import datetime
 import logging
+import sys
 import time
+import tomllib
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -19,11 +21,12 @@ from typing import Any
 
 import disnake
 from disnake.ext import commands
+from pydantic import ValidationError
 
 from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.logger import setup_logging
 from slashbot.markov import MarkovTextGenerator
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 LAUNCH_TIME = time.time()
 
@@ -151,7 +154,7 @@ class Slashbot:
         intents.members = True
 
         markov_generator = MarkovTextGenerator(
-            BotSettings.markov.current_chain_location
+            get_settings().markov.current_chain_location
             if args.on_the_fly_markov
             else Path("data/markov/markov-sentences.json")
         )
@@ -172,7 +175,7 @@ class Slashbot:
             args.on_the_fly_markov,
             args.enable_markov_cache,
         )
-        bot.log_info("Config file: %s", BotSettings.config_file)
+        bot.log_info("Config file: %s", get_settings().config_file)
 
         cogs_path = Path(__file__).parent.parent / "cogs"
         cogs_to_load = sorted([d.stem for d in cogs_path.iterdir() if d.is_dir() and not d.stem.startswith("_")])
@@ -206,15 +209,20 @@ class Slashbot:
 
     def run(self) -> int:
         """Run Slashbot."""
-        setup_logging()
         args = self.parse_args()
+        try:
+            settings = get_settings()
+        except (OSError, tomllib.TOMLDecodeError, ValidationError) as exc:
+            print(f"Failed to load bot configuration: {exc}", file=sys.stderr)  # noqa: T201
+            return 1
+        setup_logging()
         bot = self.initialise_bot(args)
 
         try:
             if args.debug:
-                bot.run(BotSettings.keys.development_token)
+                bot.run(settings.keys.development_token)
             else:
-                bot.run(BotSettings.keys.run_token)
+                bot.run(settings.keys.run_token)
         except TypeError:
             bot.log_error("No Discord token provided.")
             return 1
@@ -222,11 +230,11 @@ class Slashbot:
         return 0
 
 
-def entry_point() -> None:
+def entry_point() -> int:
     """Entry point for the Slashbot CLI command."""
     bot = Slashbot()
-    bot.run()
+    return bot.run()
 
 
 if __name__ == "__main__":
-    entry_point()
+    sys.exit(entry_point())

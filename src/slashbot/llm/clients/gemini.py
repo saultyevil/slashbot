@@ -15,7 +15,7 @@ from slashbot.llm.models import (
     TextInput,
     VideoInput,
 )
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 from .abstract_client import AbstractClient
 
@@ -48,7 +48,7 @@ class GeminiClient(AbstractClient):
         super().__init__(**kwargs)
 
         self.provider = "google"
-        self._client = genai.Client(api_key=BotSettings.keys.gemini)
+        self._client = genai.Client(api_key=get_settings().keys.gemini)
 
     ## private member functions
 
@@ -170,7 +170,7 @@ class GeminiClient(AbstractClient):
         content_count = len(content) if isinstance(content, list) else 1
         self.log_debug("Sending Gemini request: model=%s messages=%d", model, content_count)
 
-        use_search = BotSettings.cogs.chatbot.enable_web_search and model in self.SEARCH_MODELS
+        use_search = get_settings().cogs.chatbot.enable_web_search and model in self.SEARCH_MODELS
 
         try:
             response = await self._client.aio.models.generate_content(
@@ -178,7 +178,7 @@ class GeminiClient(AbstractClient):
                 contents=content,  # type: ignore
                 config=types.GenerateContentConfig(
                     system_instruction=system_prompt if system_prompt else None,
-                    max_output_tokens=BotSettings.cogs.chatbot.max_output_tokens,
+                    max_output_tokens=get_settings().cogs.chatbot.max_output_tokens,
                     thinking_config=types.ThinkingConfig(thinking_level=self.THINKING_LEVELS[model]),  # type: ignore
                     tools=[types.Tool(google_search=types.GoogleSearch())] if use_search else None,
                 ),

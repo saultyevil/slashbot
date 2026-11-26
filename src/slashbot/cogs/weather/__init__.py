@@ -2,7 +2,7 @@
 
 from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.cogs.weather.cog import Weather
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 
 def setup(bot: CustomInteractionBot) -> None:
@@ -14,11 +14,11 @@ def setup(bot: CustomInteractionBot) -> None:
         The bot to pass to the cog.
 
     """
-    if not BotSettings.cogs.weather.enabled:
+    if not get_settings().cogs.weather.enabled:
         bot.log_warning("%s has been disabled in the configuration file", Weather.__cog_name__)
         return
 
-    if BotSettings.keys.google and BotSettings.keys.openweathermap:
+    if get_settings().keys.google and get_settings().keys.openweathermap:
         bot.add_cog(Weather(bot))
     else:
         bot.log_error("Missing API keys; weather cog not loaded.")

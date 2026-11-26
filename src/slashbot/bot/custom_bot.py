@@ -8,7 +8,7 @@ from disnake.ext.commands import InteractionBot
 from slashbot.database import DatabaseSQL, DeclarativeBase
 from slashbot.logger import Logger
 from slashbot.markov import MarkovGeneratorType, MarkovTextGenerator
-from slashbot.settings import BotSettings
+from slashbot.settings import get_settings
 
 
 class CustomInteractionBot(InteractionBot, Logger):
@@ -41,7 +41,7 @@ class CustomInteractionBot(InteractionBot, Logger):
         Logger.__init__(self)
         self.cleanup_functions = []
         self.times_connected = 0
-        self.db = DatabaseSQL(BotSettings.files.database, DeclarativeBase)
+        self.db = DatabaseSQL(get_settings().files.database, DeclarativeBase)
         self.markov_generator = markov_generator
         self.use_markov_cache = bool(
             enable_markov_cache and markov_generator and markov_generator.type == MarkovGeneratorType.ON_THE_FLY
@@ -71,16 +71,19 @@ class CustomInteractionBot(InteractionBot, Logger):
     async def close(self) -> None:
         """Clean up things on close."""
         self.log_info("Shutting down bot; running %d cleanup functions", len(self.cleanup_functions))
-        for function in self.cleanup_functions:
-            if function["message"]:
-                self.log_info("%s", function["message"])
-
-            if function["args"]:
-                await function["function"](*function["args"])
-            else:
-                await function["function"]()
-
-        await super().close()
+        try:
+            for function in self.cleanup_functions:
+                if function["message"]:
+                    self.log_info("%s", function["message"])
+                if function["args"]:
+                    await function["function"](*function["args"])
+                else:
+                    await function["function"]()
+        finally:
+            try:
+                await super().close()
+            finally:
+                await self.db.engine.dispose()
         self.log_info("Bot shutdown complete")
 
     async def initialise_database(self) -> None:
@@ -90,7 +93,5 @@ class CustomInteractionBot(InteractionBot, Logger):
         tables if they do not exist.
 
         """
-        if not self.db:
-            self.db = DatabaseSQL(BotSettings.files.database, DeclarativeBase)
         await self.db.init()
         self.log_info("Bot database ready")
