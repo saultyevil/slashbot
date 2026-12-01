@@ -1,3 +1,7 @@
+import json
+from bisect import insort
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from slashbot.llm import (
@@ -11,7 +15,14 @@ from slashbot.llm import (
 from slashbot.logger import Logger
 from slashbot.settings import get_settings
 
-from .messages import Messages
+
+@dataclass(frozen=True)
+class ChannelMessage:
+    """A counted transcript entry with its Discord message ID for sorting."""
+
+    message_id: int
+    entry: dict[str, str]
+    tokens: int
 
 
 class Channel(Logger):
@@ -28,7 +39,8 @@ class Channel(Logger):
         self.channel_id: str = channel_id
         self.llm: LLM = LLM(model, system_prompt=system_prompt.prompt)
 
-        self.messages: Messages = Messages()
+        self.messages: list[ChannelMessage] = []
+        self._tokens = 0
 
     def __len__(self) -> int:
         return len(self.messages)
@@ -51,7 +63,7 @@ class Channel(Logger):
     @property
     def tokens(self) -> int:
         """The size of the chat in tokens."""
-        return self.messages.tokens
+        return self._tokens
 
     @property
     def size(self) -> int:
@@ -66,49 +78,36 @@ class Channel(Logger):
 
         tokens_removed = 0
         messages_removed = 0
-        num_to_keep = 1
-
-        while self.tokens > window_size and len(self) - 1 > num_to_keep:
-            message = self.messages.remove_message(0)
+        while self.tokens > window_size and self.messages:
+            message = self.messages.pop(0)
+            self._tokens -= message.tokens
             tokens_removed += message.tokens
             messages_removed += 1
 
         self.log_debug("Removed %d tokens from %d messages", tokens_removed, messages_removed)
 
-    async def append_message(self, content: LLMInput) -> None:
-        """Append a new message.
-
-        Parameters
-        ----------
-        content : LLMInput
-            The message to add.
-
-        """
-        tokens = await self.llm.count_tokens(content)
-        self.messages.append_message(content, tokens)
+    async def append_message(self, message_id: int, *, author: str, timestamp: datetime, text: str) -> None:
+        """Record a message with its original author and creation time."""
+        entry = {"author": author, "timestamp": timestamp.isoformat(), "text": text}
+        tokens = await self.llm.count_tokens(LLMInput(TextInput(json.dumps(entry, ensure_ascii=False))))
+        # Token counts can finish out of order. Discord message IDs sort by creation time.
+        insort(self.messages, ChannelMessage(message_id, entry, tokens), key=lambda message: message.message_id)
+        self._tokens += tokens
         self.shrink_messages_to_token_window()
 
-    async def summarise(self) -> LLMResponse:
-        """Summarise the messages.
-
-        Returns
-        -------
-        LLMResponse
-            The response from the LLM.
-
-        """
-        content = ""
-        for message in self.messages:
-            content += f"{message.text.text}\n"
+    async def summarise(self, chat_prompt: str = "") -> LLMResponse:
+        """Summarise recent messages in the channel's current chat voice."""
+        transcript = [message.entry for message in self.messages]
+        payload = json.dumps({"chat_prompt": chat_prompt, "transcript": transcript}, ensure_ascii=False)
         try:
-            response = await self.llm.generate_response(LLMInput(TextInput(content)))
+            response = await self.llm.generate_response(LLMInput(TextInput(payload)))
         except LLMGenerationFailureError as exc:
-            self.log_warning("Channel summary generation failed: messages=%d error=%s", len(self.messages), exc)
+            self.log_warning("Channel summary generation failed: messages=%d error=%s", len(transcript), exc)
             return LLMResponse(
                 message="Failed to generate a channel summary", tokens_used=0, input_tokens=0, output_tokens=0
             )
 
-        self.log_debug("Channel summary generated: messages=%d", len(self.messages))
+        self.log_debug("Channel summary generated: messages=%d", len(transcript))
         return response
 
 

@@ -1,5 +1,4 @@
 import asyncio
-import datetime
 import re
 import time
 from pathlib import Path
@@ -70,10 +69,12 @@ class ChatBot(CustomCog):
         if not message.content:
             return
 
-        author = "Me" if message.author.id == self.bot.user.id else message.author.display_name
-        now_ts = datetime.datetime.now(tz=datetime.UTC).strftime("%a %d %b %Y %H:%M:%S %Z")
-        content = f"{author} {now_ts}: {message.clean_content}"
-        await self.channels[message.channel.id].append_message(LLMInput(TextInput(content)))
+        await self.channels[message.channel.id].append_message(
+            message.id,
+            author=message.author.display_name,
+            timestamp=message.created_at,
+            text=message.clean_content,
+        )
 
     @commands.Cog.listener("on_message")
     async def send_message_to_chat_assistant(self, message: disnake.Message) -> None:
@@ -136,7 +137,7 @@ class ChatBot(CustomCog):
             The generated response containing the summary.
 
         """
-        response = await channel.summarise()
+        response = await channel.summarise(self.chats[channel.channel_id].prompt)
 
         return response
 
