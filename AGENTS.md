@@ -16,7 +16,9 @@ Use Python 3.13, as pinned in `.python-version`, and run these commands from the
 
 ## Coding Style
 
-Use four spaces, double quotes, and Ruff's 120-column formatting. Use `snake_case` for modules and functions and `PascalCase` for classes. Follow the surrounding code's type hints and docstring style. Keep blocking I/O off the Discord event loop.
+Use four spaces, double quotes, and Ruff's 120-column formatting. Use `snake_case` for modules and functions and `PascalCase` for classes. Follow the surrounding code's type hints. Keep blocking I/O off the Discord event loop.
+
+Write NumPy-style docstrings and follow the repository's Ruff rules. End a multi-line docstring with a blank line before its closing `"""`. In functions and methods, put the first line of code immediately after the closing `"""` with no intervening blank line.
 
 ## Testing
 

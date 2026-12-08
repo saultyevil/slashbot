@@ -3,11 +3,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.orm import InstrumentedAttribute
 
 from slashbot.database.base_sql import BaseDatabaseSQL
-from slashbot.database.models import LoggedGameSQL, MediaNotificationSQL, ReminderSQL, UserSQL, WatchedMovieSQL
+from slashbot.database.models import (
+    CountdownSQL,
+    LoggedGameSQL,
+    MediaNotificationSQL,
+    ReminderSQL,
+    UserSQL,
+    WatchedMovieSQL,
+)
 
 type MediaEntry = WatchedMovieSQL | LoggedGameSQL
 type PublicationKey = tuple[datetime.datetime, str]
@@ -33,6 +40,70 @@ class MediaPublicationHistory:
 
 class DatabaseSQL(BaseDatabaseSQL):
     """Main database for storing user information."""
+
+    async def get_countdowns(self, channel_id: int | None = None) -> list[CountdownSQL]:
+        """Load running countdowns, optionally for one channel.
+
+        Parameters
+        ----------
+        channel_id : int or None, optional
+            Discord channel ID. None loads countdowns from all channels.
+
+        Returns
+        -------
+        list[CountdownSQL]
+            Matching countdowns ordered by event date, then by ID.
+
+        """
+        filters = () if channel_id is None else (CountdownSQL.channel_id == channel_id,)
+        countdowns = await self.query(CountdownSQL, *filters)
+        if countdowns is None:
+            return []
+        if isinstance(countdowns, CountdownSQL):
+            return [countdowns]
+        return sorted(countdowns, key=lambda countdown: (countdown.event_date, countdown.id))
+
+    async def cancel_countdown(self, countdown_id: int, channel_id: int, creator_discord_id: int) -> bool:
+        """Remove a countdown that belongs to the given channel and creator.
+
+        Parameters
+        ----------
+        countdown_id : int
+            Primary key of the countdown to remove.
+        channel_id : int
+            Discord channel where the cancellation was requested.
+        creator_discord_id : int
+            Discord user ID of the requester, who must own the countdown.
+
+        Returns
+        -------
+        bool
+            Whether a matching countdown was removed.
+
+        """
+        return await self.delete_row(
+            CountdownSQL,
+            CountdownSQL.id == countdown_id,
+            CountdownSQL.channel_id == channel_id,
+            CountdownSQL.creator_discord_id == creator_discord_id,
+        )
+
+    async def mark_countdown_posted(self, countdown_id: int, local_date: datetime.date) -> None:
+        """Record a successful announcement on its local calendar date.
+
+        Parameters
+        ----------
+        countdown_id : int
+            Primary key of the countdown that posted.
+        local_date : datetime.date
+            Calendar date of the post in the countdown's time zone.
+
+        """
+        async with self._get_async_session() as session:
+            await session.execute(
+                update(CountdownSQL).where(CountdownSQL.id == countdown_id).values(last_posted_date=local_date)
+            )
+            await session.commit()
 
     async def delete_reminder(self, reminder_id: int) -> None:
         """Delete a reminder from the database using delete_row.

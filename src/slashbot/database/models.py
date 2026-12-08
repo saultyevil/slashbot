@@ -1,7 +1,7 @@
 import datetime
-from typing import Any
+from typing import Any, ClassVar
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Time
 from sqlalchemy.orm import Mapped, declarative_base, mapped_column, relationship
 
 DeclarativeBase = declarative_base()
@@ -84,6 +84,43 @@ class ReminderSQL(DeclarativeBase):
     notified: Mapped[bool] = mapped_column(Boolean, default=False)
 
     user: Mapped["UserSQL"] = relationship(back_populates="reminders")
+
+
+class CountdownSQL(DeclarativeBase):
+    """An active countdown with its announcement schedule in local time.
+
+    Attributes
+    ----------
+    id : int
+        Primary key shown in the countdown commands.
+    creator_discord_id : int
+        Discord user ID of the creator who can cancel the countdown.
+    channel_id : int
+        Discord channel ID for announcements.
+    title : str
+        Event name shown in announcements.
+    event_date : datetime.date
+        Calendar date of the event in the countdown's time zone.
+    posting_time : datetime.time
+        Daily wall-clock time for the announcement.
+    timezone : str
+        IANA time zone used to interpret the schedule.
+    last_posted_date : datetime.date or None
+        Local date of the last successful announcement, or None before the first.
+
+    """
+
+    __tablename__ = "countdowns"
+    __table_args__: ClassVar[dict[str, bool]] = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    creator_discord_id: Mapped[int] = mapped_column(Integer)
+    channel_id: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(128))
+    event_date: Mapped[datetime.date] = mapped_column(Date)
+    posting_time: Mapped[datetime.time] = mapped_column(Time)
+    timezone: Mapped[str] = mapped_column(String(64))
+    last_posted_date: Mapped[datetime.date | None] = mapped_column(Date)
 
 
 class WatchedMovieSQL(DeclarativeBase):

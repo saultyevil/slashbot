@@ -252,6 +252,8 @@ class CogSettings(BaseModel):
         Settings for the backloggd cog.
     chatbot : ChatBotCogSettings
         Settings for the chatbot cog.
+    countdowns : BaseCogSettings
+        Settings for the countdowns cog.
     letterboxd: LetterboxdCogSettings
         Settings for the movie tracker cog.
     markov : MarkovCogSettings
@@ -279,6 +281,7 @@ class CogSettings(BaseModel):
 
     admin: AdminCogSettings
     chatbot: ChatBotCogSettings
+    countdowns: BaseCogSettings = Field(default_factory=lambda: BaseCogSettings(enabled=False))
     markov: MarkovCogSettings
     message_archive: MessageArchiveCogSettings
     media_tracker: MediaTrackerCogSettings
