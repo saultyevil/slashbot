@@ -1,27 +1,19 @@
+# ruff: noqa: INP001
+"""Configure Alembic for Slashbot's database schema."""
+
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, inspect, pool
 
-# this is the Alembic Config object, which provides
-# access to the values within the .ini file in use.
+from slashbot.database.models import DeclarativeBase
+
 config = context.config
 
-# Interpret the config file for Python logging.
-# This line sets up loggers basically.
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# add your model's MetaData object here
-# for 'autogenerate' support
-from slashbot.database.models import DeclarativeBase
-
 target_metadata = DeclarativeBase.metadata
-
-# other values from the config, defined by the needs of env.py,
-# can be acquired:
-# my_important_option = config.get_main_option("my_important_option")
-# ... etc.
 
 
 def run_migrations_offline() -> None:
@@ -61,11 +53,24 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
 
-    with connectable.connect() as connection:
+    bootstrap_empty = context.get_x_argument(as_dictionary=True).get("bootstrap_empty") == "true"
+    with connectable.begin() as connection:
+        if bootstrap_empty:
+            # Keep the empty-database check, schema creation, and stamp in one SQLite transaction.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
         context.configure(connection=connection, target_metadata=target_metadata)
-
         with context.begin_transaction():
-            context.run_migrations()
+            migration = context.get_context()
+            if (
+                bootstrap_empty
+                and not migration.get_current_heads()
+                and not (set(inspect(connection).get_table_names()) - {"alembic_version"})
+            ):
+                # The earliest migration assumes that the original schema already exists.
+                target_metadata.create_all(connection)
+                migration.stamp(context.script, "head")
+            else:
+                context.run_migrations()
 
 
 if context.is_offline_mode():

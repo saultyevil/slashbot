@@ -12,7 +12,7 @@ Use Python 3.13, as pinned in `.python-version`, and run these commands from the
 - `uv run slashbot --debug` runs the bot locally with cog reloading.
 - `docker compose up --build` builds and runs the container.
 - `uv run ruff check src tests` checks lint. `uv run ruff format --check src tests` checks formatting.
-- `uv run alembic upgrade head` upgrades the database selected in `alembic.ini`. Apply migrations before restarting a deployment with schema changes. Docker startup does not run them.
+- Docker runs `uv run --no-sync alembic -x bootstrap_empty=true upgrade head` before launching Slashbot. Keep the database paths in `alembic.ini` and the bot configuration aligned.
 
 ## Coding Style
 

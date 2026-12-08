@@ -21,9 +21,10 @@ if [ $timeout -eq 0 ]; then
   exit 1
 fi
 
-# Tell uv where to create a venv, then sync the packages and run the bot
+# Sync the environment and migrate the bot database before launching Slashbot
 export UV_PROJECT_ENVIRONMENT=/venv
 uv sync --link-mode=copy --no-dev
+uv run --no-sync alembic -x bootstrap_empty=true upgrade head
 args=()
 case "${DEBUG:-}" in
   1|true|yes|on)

@@ -12,6 +12,8 @@ Once you have configured your API keys, launch Slashbot using:
 docker compose up
 ```
 
+The container runs Alembic before starting the bot. Keep the database path in `alembic.ini` aligned with the bot configuration. Startup initializes empty databases and upgrades existing Alembic databases. If the database is already at `head`, startup continues without applying a migration. A migration error stops startup.
+
 ## Development
 
 Slashbot can be run in a debug mode with additional logging and automatic cog reloading when a change is detected.
