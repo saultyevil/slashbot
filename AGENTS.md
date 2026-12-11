@@ -20,7 +20,7 @@ Use four spaces, double quotes, and Ruff's 120-column formatting. Use `snake_cas
 
 ## Testing
 
-Use pytest and pytest-asyncio. Place tests in `tests/test_*.py`, name cases `test_*`, and mark async cases with `@pytest.mark.asyncio`. Reuse the temporary SQLite fixture in `tests/conftest.py` for database tests. Run `uv run pytest -q` for the suite or `uv run pytest -q tests/test_media_tracker.py` for a focused check. Some chat and LLM tests call Anthropic and require credentials and network access. The project has no configured coverage minimum.
+Use pytest and pytest-asyncio. Place `test_*.py` modules in the relevant directory under `tests/`: `cogs/`, `database/`, `llm/`, or `markov/`. Keep tests for cogs with several test modules in a dedicated subdirectory, such as `tests/cogs/chatbot/`. Name cases `test_*` and mark async cases with `@pytest.mark.asyncio`. Reuse the temporary SQLite fixture in `tests/conftest.py` for database tests. Run `uv run pytest -q` for the suite or `uv run pytest -q tests/cogs/test_media_tracker.py` for a focused check. Some chat and LLM tests call Anthropic and require credentials and network access. The project has no configured coverage minimum.
 
 ## Commits and Pull Requests
 

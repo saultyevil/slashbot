@@ -12,6 +12,9 @@ from slashbot.cogs.message_archive.cog import MessageArchive, MessageStore
 from slashbot.markov import train_chain
 from slashbot.settings import get_settings
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+TRAINING_SCRIPT = PROJECT_ROOT / "scripts/markov/generate_chain.py"
+
 
 @pytest_asyncio.fixture
 async def store(tmp_path: Path) -> MessageStore:
@@ -309,9 +312,7 @@ async def test_generate_chain_script_from_archive(store: MessageStore, tmp_path:
         await store.upsert(i, text, author_id=1, channel_id=1)
     await store.close()
 
-    project = Path(__file__).resolve().parents[1]
-    script = project / "scripts/markov/generate_chain.py"
-    spec = importlib.util.spec_from_file_location("generate_chain", script)
+    spec = importlib.util.spec_from_file_location("generate_chain", TRAINING_SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
@@ -329,10 +330,10 @@ async def test_generate_chain_script_from_archive(store: MessageStore, tmp_path:
 
     env = os.environ.copy()
     env.pop("BOT_CONFIG", None)
-    env["PYTHONPATH"] = str(project / "src")
+    env["PYTHONPATH"] = str(PROJECT_ROOT / "src")
     result = await asyncio.to_thread(
         subprocess.run,
-        [sys.executable, str(script), str(custom_database), "out", "--state-size", "1"],
+        [sys.executable, str(TRAINING_SCRIPT), str(custom_database), "out", "--state-size", "1"],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -358,8 +359,7 @@ async def test_generate_chain_script_requires_grouped_messages(store: MessageSto
 
     await store.upsert(1, "an individual message")
     await store.close()
-    script = Path(__file__).parent / "../scripts/markov/generate_chain.py"
-    spec = importlib.util.spec_from_file_location("generate_chain", script)
+    spec = importlib.util.spec_from_file_location("generate_chain", TRAINING_SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 

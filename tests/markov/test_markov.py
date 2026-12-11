@@ -148,17 +148,16 @@ def test_generator_update_chain(chain_file: Path) -> None:
     assert gen.generate_response(1, "zebras")
 
 
-def test_generator_update_chain_pregen_raises() -> None:
-    gen = MarkovTextGenerator(Path(__file__).parent / "../data/markov/markov-sentences.json")
+def test_generator_update_chain_pregen_raises(markov_model: MarkovTextGenerator) -> None:
     with pytest.raises(TypeError):
-        gen.update_chain(["hello world"])
+        markov_model.update_chain(["hello world"])
 
 
 def test_generate_chain_script_rejects_text_file(tmp_path: Path) -> None:
     """The trainer accepts archive databases rather than text corpora."""
     corpus = tmp_path / "corpus.txt"
     corpus.write_text("\n".join(CORPUS))
-    script = Path(__file__).parent / "../scripts/markov/generate_chain.py"
+    script = Path(__file__).resolve().parents[2] / "scripts/markov/generate_chain.py"
     spec = importlib.util.spec_from_file_location("generate_chain", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -476,10 +475,12 @@ def test_markov_cog_settings() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cog_update_loop_pregen_does_nothing(training_enabled: None) -> None:  # noqa: ARG001
+async def test_cog_update_loop_pregen_does_nothing(
+    training_enabled: None,  # noqa: ARG001
+    markov_model: MarkovTextGenerator,
+) -> None:
     """A pregenerated generator cannot be trained, so samples are left alone."""
-    gen = MarkovTextGenerator(Path(__file__).parent / "../data/markov/markov-sentences.json")
-    cog = _fake_cog(gen)
+    cog = _fake_cog(markov_model)
     cog.markov_training_sample = {1: "hello world"}
     await Markov.markov_chain_update_loop.coro(cog)
     assert cog.markov_training_sample == {1: "hello world"}
