@@ -304,7 +304,12 @@ class ChatBot(CustomCog):
 
     # Commands -----------------------------------------------------------------
 
-    @slash_command_with_cooldown(name="slop_generator", description="Generate needlessly verbose prose on a topic")
+    @slash_command_with_cooldown(
+        name="slop_generator",
+        description="Generate needlessly verbose prose on a topic",
+        rate=1,
+        per=60,
+    )
     async def slop_generator(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -344,6 +349,8 @@ class ChatBot(CustomCog):
         name="summarise_channel",
         description="Generate a summary of the messages in the channel",
         contexts=disnake.InteractionContextTypes(guild=True),
+        rate=1,
+        per=60,
     )
     @profile
     async def summarise_channel(self, inter: disnake.ApplicationCommandInteraction) -> None:
