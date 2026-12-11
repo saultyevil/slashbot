@@ -1,6 +1,7 @@
 import asyncio
 import re
 import time
+from functools import cached_property
 from pathlib import Path
 from textwrap import shorten
 
@@ -10,7 +11,7 @@ from disnake.ext import commands
 from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.bot.custom_cog import CustomCog
 from slashbot.bot.custom_command import slash_command_with_cooldown
-from slashbot.llm import ImageInput, LLMInput, TextInput, VideoInput, load_prompt
+from slashbot.llm import LLM, ImageInput, LLMGenerationFailureError, LLMInput, TextInput, VideoInput, load_prompt
 from slashbot.llm.models import LLMResponse
 from slashbot.messages import is_reply_to_slash_command_response, send_message_to_channel
 from slashbot.profiler import profile
@@ -46,6 +47,7 @@ class ChatBot(CustomCog):
         default_prompt = load_prompt(settings.default_chat_prompt)
         self.chats = Chats(settings.default_model, default_prompt.prompt)
         self.channels = Channels(settings.default_model)
+        self._slop_prompt = load_prompt("data/prompts/commands/slop.yaml").prompt
 
         self._lock = asyncio.Lock()
 
@@ -121,6 +123,10 @@ class ChatBot(CustomCog):
             )
 
     # Methods
+
+    @cached_property
+    def _slop_llm(self) -> LLM:
+        return LLM(self.chats.model, system_prompt=self._slop_prompt, allow_web_search=False)
 
     @profile
     async def _get_assitant_channel_summary(self, channel: Channel) -> LLMResponse:
@@ -302,6 +308,26 @@ class ChatBot(CustomCog):
         return [VideoInput(url) for url in dict.fromkeys(urls)]
 
     # Commands -----------------------------------------------------------------
+
+    @slash_command_with_cooldown(name="slop", description="Generate a needlessly verbose message about almost nothing")
+    async def slop(self, inter: disnake.ApplicationCommandInteraction) -> None:
+        """Post a standalone piece of deliberately empty prose."""
+        await inter.response.defer()
+        try:
+            response = await self._slop_llm.generate_response(LLMInput(TextInput("Write a fresh slop message.")))
+        except LLMGenerationFailureError as exc:
+            self.log_warning("Slop generation failed: %s", exc)
+            message = ""
+        else:
+            message = response.message.strip()
+
+        max_chars = min(get_settings().discord.max_chars, 2000)
+        if len(message) > max_chars:
+            message = shorten(message, width=max_chars, placeholder="…")
+        await inter.edit_original_response(
+            content=message or "Couldn't generate a slop message. Try again later.",
+            allowed_mentions=disnake.AllowedMentions.none(),
+        )
 
     @slash_command_with_cooldown(
         name="summarise_channel",

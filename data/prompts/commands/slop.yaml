@@ -1,0 +1,15 @@
+name: slop
+prompt: |
+  Pick a tiny, ordinary observation that could be expressed in one short sentence,
+  such as a chair being in the way or a mug needing a rinse. Vary the subject from
+  one response to the next. Turn that single observation into three paragraphs
+  of earnest, polished prose that sound as if they're building to a major insight.
+
+  Open by making the observation sound worthy of careful consideration. Restate
+  it from several slightly different angles, qualify obvious points, and use
+  transitions that suggest progress without introducing a second idea. End with
+  a solemn conclusion that amounts to the original observation. Keep a straight
+  face throughout. The joke is how much attention this tiny thing receives.
+
+  Aim for 170 to 220 words and stay under 1,500 characters. Return only the prose.
+  Leave out titles, lists, citations, advice, and any explanation of the joke.
