@@ -25,6 +25,7 @@ dependencies = [
     "feedparser>=6.0.12,<7",
     "alembic>=1.16.5,<2",
     "anthropic[aiohttp]>=0.84.0",
+    "openai>=2.26.0,<3",
     "google-genai>=1.51.0",
     "google>=3.0.0",
     "aiosqlite>=0.22.1",

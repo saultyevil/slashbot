@@ -4,7 +4,7 @@ from typing import Any
 
 from slashbot.logger import Logger
 
-from .clients import AbstractClient, ClaudeClient, GeminiClient
+from .clients import AbstractClient, ClaudeClient, GeminiClient, OpenAIClient
 from .models import LLMGenerationFailureError, LLMInput, LLMResponse, TextInput
 
 
@@ -22,7 +22,7 @@ class LLM(Logger):
 
     """
 
-    SUPPORTED_MODELS = ClaudeClient.SUPPORTED_MODELS + GeminiClient.SUPPORTED_MODELS
+    SUPPORTED_MODELS = ClaudeClient.SUPPORTED_MODELS + GeminiClient.SUPPORTED_MODELS + OpenAIClient.SUPPORTED_MODELS
 
     def __init__(
         self, model: str, system_prompt: str | None = None, *, allow_web_search: bool = True, **kwargs: Any
@@ -39,6 +39,8 @@ class LLM(Logger):
             self._client: AbstractClient = ClaudeClient(**kwargs)
         elif self.model in GeminiClient.SUPPORTED_MODELS:
             self._client = GeminiClient(allow_web_search=allow_web_search, **kwargs)
+        elif self.model in OpenAIClient.SUPPORTED_MODELS:
+            self._client = OpenAIClient(**kwargs)
         else:
             error_message = f"Unknown model {model!r}. Supported models: {self.SUPPORTED_MODELS}"
             raise ValueError(error_message)
