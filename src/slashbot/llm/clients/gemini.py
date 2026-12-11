@@ -224,8 +224,6 @@ class GeminiClient(AbstractClient):
         metadata = response.candidates[0].grounding_metadata
         if metadata and metadata.web_search_queries:
             self.log_debug("Gemini searched the web: queries=%s", metadata.web_search_queries)
-        chunks = metadata.grounding_chunks if metadata else None
-        source_urls = tuple(dict.fromkeys(chunk.web.uri for chunk in chunks or [] if chunk.web and chunk.web.uri))
 
         usage = response.usage_metadata
         input_tokens = (usage.prompt_token_count or 0) if usage else 0
@@ -256,7 +254,6 @@ class GeminiClient(AbstractClient):
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             _original_response=response,
-            source_urls=source_urls,
         )
 
     ## public interface

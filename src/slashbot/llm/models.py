@@ -156,7 +156,6 @@ class LLMResponse:
     input_tokens: int
     output_tokens: int
     _original_response: Any = field(default=None, repr=False, compare=False)
-    source_urls: tuple[str, ...] = ()
 
 
 class LLMGenerationFailureError(Exception):

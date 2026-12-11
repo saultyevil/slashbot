@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -16,8 +16,7 @@ from google.genai import types
 from slashbot.cogs.chatbot.channel import Channel
 from slashbot.cogs.chatbot.chat import Chats
 from slashbot.cogs.chatbot.cog import ChatBot
-from slashbot.llm import LLM, ImageInput, InputRole, LLMInput, LLMResponse, TextInput, VideoInput
-from slashbot.logger import Logger
+from slashbot.llm import LLM, ImageInput, InputRole, LLMInput, TextInput, VideoInput
 from slashbot.settings import get_settings
 
 if TYPE_CHECKING:
@@ -25,7 +24,6 @@ if TYPE_CHECKING:
 
 CLAUDE_MODEL = "claude-haiku-5-5"
 GEMINI_MODEL = "gemini-3.8-flash"
-SOURCE_URL = "https://example.org/source"
 IMAGE_URL = "https://example.org/image.png?signature=test"
 
 
@@ -42,10 +40,7 @@ async def gemini_requests(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list
             return httpx.Response(200, json={"totalTokens": 40})
         candidate = {"content": {"role": "model", "parts": [{"text": "The answer."}]}}
         if body.get("tools"):
-            candidate["groundingMetadata"] = {
-                "webSearchQueries": ["query"],
-                "groundingChunks": [{"web": {"uri": SOURCE_URL}}, {"web": {"uri": SOURCE_URL}}],
-            }
+            candidate["groundingMetadata"] = {"webSearchQueries": ["query"]}
         return httpx.Response(
             200,
             json={
@@ -93,7 +88,7 @@ async def test_discord_preferred_image_url_is_sent_to_both_clients(
 
 
 @pytest.mark.asyncio
-async def test_gemini_limits_videos_and_reports_grounding_and_total_usage(
+async def test_gemini_limits_videos_and_reports_total_usage(
     gemini_requests: list[tuple[str, dict[str, Any]]],
 ) -> None:
     """Use the same capped payload for counting and generation."""
@@ -115,7 +110,6 @@ async def test_gemini_limits_videos_and_reports_grounding_and_total_usage(
     ]
     assert file_uris == [*(video.url for video in videos[2:4]), IMAGE_URL, *(video.url for video in videos[4:])]
     assert turns[0].videos == videos[:4]
-    assert reply.source_urls == (SOURCE_URL,)
     assert (reply.tokens_used, reply.input_tokens, reply.output_tokens) == (75, 40, 10)
 
 
@@ -141,32 +135,3 @@ async def test_summary_uses_selected_chat_model_without_search(
     assert transcript["transcript"][0]["text"] == "Retained message."
     assert transcript["chat_prompt"] == "Plain voice."
     assert reply.message == "The answer."
-
-
-@pytest.mark.asyncio
-async def test_discord_keeps_a_source_link_intact_when_the_reply_fills_a_message(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Send a grounding link in the next Discord message if needed."""
-    max_chars = get_settings().discord.max_chars
-    text = "a" * (max_chars - 30)
-    reply = LLMResponse(text, 75, 40, 10, source_urls=(SOURCE_URL,))
-    bot_user = SimpleNamespace(mention="<@1234>")
-    send = AsyncMock()
-    message = SimpleNamespace(
-        id=1,
-        reference=None,
-        author=SimpleNamespace(id=2, bot=False, mention="<@2>"),
-        channel=SimpleNamespace(id=3, send=send, typing=MagicMock()),
-        mentions=[bot_user],
-        content=bot_user.mention,
-        attachments=[],
-    )
-    cog = object.__new__(ChatBot)
-    Logger.__init__(cog)
-    monkeypatch.setattr(cog, "bot", SimpleNamespace(user=bot_user), raising=False)
-    monkeypatch.setattr(cog, "_get_assistant_response", AsyncMock(return_value=reply))
-
-    await cog.send_message_to_chat_assistant(cast("Message", message))
-
-    assert [call.args[0] for call in send.await_args_list] == [f"<@2> {text}", f"[Source 1](<{SOURCE_URL}>)"]

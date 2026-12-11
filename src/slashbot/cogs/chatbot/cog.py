@@ -111,11 +111,7 @@ class ChatBot(CustomCog):
             )
             async with message.channel.typing():
                 response = await self._get_assistant_response(message)
-                sources = [url for url in response.source_urls if re.fullmatch(r"https?://[^\s<>]+", url)]
-                links = [f"[Source {index}](<{url}>)" for index, url in enumerate(sources, start=1)]
-                await send_message_to_channel(
-                    response.message, message, dont_tag_user=message_in_dm, trailing_lines=links
-                )
+                await send_message_to_channel(response.message, message, dont_tag_user=message_in_dm)
             self.log_info(
                 "Chat response sent: channel=%s message=%s input_tokens=%d output_tokens=%d",
                 message.channel.id,

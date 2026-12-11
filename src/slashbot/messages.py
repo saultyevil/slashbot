@@ -1,5 +1,3 @@
-from collections.abc import Sequence
-
 import disnake
 
 from slashbot.logger import Logger
@@ -84,7 +82,6 @@ async def send_message_to_channel(
     obj: disnake.Message | disnake.ApplicationCommandInteraction,
     *,
     dont_tag_user: bool = False,
-    trailing_lines: Sequence[str] = (),
 ) -> list[disnake.Message]:
     """Send a message to the channel associated with a Discord object.
 
@@ -102,8 +99,6 @@ async def send_message_to_channel(
     dont_tag_user : bool, optional
         When True, the author mention is omitted from all messages.
         Defaults to False.
-    trailing_lines : Sequence[str], optional
-        Append lines such as source links, starting a new chunk when needed.
 
     Returns
     -------
@@ -123,13 +118,6 @@ async def send_message_to_channel(
     sent_messages = []
     max_length = get_settings().discord.max_chars
     chunks = split_text_into_chunks(message, max_length) if len(message) > max_length else [message]
-    for line in trailing_lines:
-        if len(line) > max_length:
-            continue
-        if len(chunks[-1]) + len(line) + 1 > max_length:
-            chunks.append(line)
-        else:
-            chunks[-1] += f"\n{line}"
     if len(chunks) > 1:
         for i, chunk in enumerate(chunks):
             if i == 0:
