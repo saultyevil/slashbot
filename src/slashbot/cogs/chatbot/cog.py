@@ -1,7 +1,6 @@
 import asyncio
 import re
 import time
-from functools import cached_property
 from pathlib import Path
 from textwrap import shorten
 
@@ -123,10 +122,6 @@ class ChatBot(CustomCog):
             )
 
     # Methods
-
-    @cached_property
-    def _slop_llm(self) -> LLM:
-        return LLM(self.chats.model, system_prompt=self._slop_prompt, allow_web_search=False)
 
     @profile
     async def _get_assitant_channel_summary(self, channel: Channel) -> LLMResponse:
@@ -311,10 +306,12 @@ class ChatBot(CustomCog):
 
     @slash_command_with_cooldown(name="slop", description="Generate a needlessly verbose message about almost nothing")
     async def slop(self, inter: disnake.ApplicationCommandInteraction) -> None:
-        """Post a standalone piece of deliberately empty prose."""
+        """Post deliberately empty prose using the channel's current chat model."""
         await inter.response.defer()
+        chat = self.chats[inter.channel.id]
+        llm = LLM(chat.model, system_prompt=self._slop_prompt, allow_web_search=False)
         try:
-            response = await self._slop_llm.generate_response(LLMInput(TextInput("Write a fresh slop message.")))
+            response = await llm.generate_response(LLMInput(TextInput("Write a fresh slop message.")))
         except LLMGenerationFailureError as exc:
             self.log_warning("Slop generation failed: %s", exc)
             message = ""
@@ -413,13 +410,13 @@ class ChatBot(CustomCog):
             ephemeral=True,
         )
 
-    @slash_command_with_cooldown(name="set_chat_model", description="Set the LLM for chat and channel summaries")
+    @slash_command_with_cooldown(name="set_chat_model", description="Set the LLM for chat, channel summaries, and slop")
     async def set_chat_model(
         self,
         inter: disnake.ApplicationCommandInteraction,
         model_name: str = commands.Param(choices=Chats.SUPPORTED_MODELS, description="The model to use"),
     ) -> None:
-        """Switch the AI model used for both chat and summary generation.
+        """Switch the channel's AI model for chat, summaries, and slop.
 
         Parameters
         ----------
