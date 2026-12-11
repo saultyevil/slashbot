@@ -111,7 +111,11 @@ class ChatBot(CustomCog):
             )
             async with message.channel.typing():
                 response = await self._get_assistant_response(message)
-                await send_message_to_channel(response.message, message, dont_tag_user=message_in_dm)
+                sources = [url for url in response.source_urls if re.fullmatch(r"https?://[^\s<>]+", url)]
+                links = [f"[Source {index}](<{url}>)" for index, url in enumerate(sources, start=1)]
+                await send_message_to_channel(
+                    response.message, message, dont_tag_user=message_in_dm, trailing_lines=links
+                )
             self.log_info(
                 "Chat response sent: channel=%s message=%s input_tokens=%d output_tokens=%d",
                 message.channel.id,
@@ -137,7 +141,8 @@ class ChatBot(CustomCog):
             The generated response containing the summary.
 
         """
-        response = await channel.summarise(self.chats[channel.channel_id].prompt)
+        chat = self.chats[channel.channel_id]
+        response = await channel.summarise(chat.prompt, model=chat.model)
 
         return response
 
@@ -245,9 +250,8 @@ class ChatBot(CustomCog):
     async def _get_images_in_message(self, message: disnake.Message) -> list[ImageInput]:
         """Extract image attachments and embeds from a Discord message.
 
-        When the chatbot's `prefer_image_urls` setting is False, each
-        image is downloaded and base64-encoded in place. Failures are
-        ignored so that a single bad URL does not abort the whole response.
+        Use HTTPS image URLs with a known MIME type when preferred.
+        Download other images, skipping individual downloads that fail.
 
         Parameters
         ----------
@@ -261,21 +265,23 @@ class ChatBot(CustomCog):
             the message.
 
         """
-        image_urls = [a.url for a in message.attachments if a.content_type and a.content_type.startswith("image/")]
-        image_urls += [e.url for e in message.embeds if e.type == "image" and e.url]
-        images = []
-        for url in image_urls:
-            image = ImageInput(url)
-
-            if not get_settings().cogs.chatbot.prefer_image_urls:
+        images = [
+            ImageInput(a.url, mime_type=a.content_type.split(";", 1)[0])
+            for a in message.attachments
+            if a.content_type and a.content_type.startswith("image/")
+        ]
+        images.extend(ImageInput(e.url) for e in message.embeds if e.type == "image" and e.url)
+        prefer_urls = get_settings().cogs.chatbot.prefer_image_urls
+        available_images = []
+        for image in images:
+            if not (prefer_urls and image.url.startswith("https://") and (image.mime_type or "").startswith("image/")):
                 try:
                     await image.download_and_encode()
                 except Exception as exc:  # noqa: BLE001
                     self.log_warning("Image download failed: message=%s error=%s", message.id, type(exc).__name__)
-
-            images.append(image)
-
-        return images
+                    continue
+            available_images.append(image)
+        return available_images
 
     async def _get_videos_in_message(self, message: disnake.Message) -> list[VideoInput]:
         """Extract YouTube videos from video embeds and links in a Discord message.
@@ -385,7 +391,7 @@ class ChatBot(CustomCog):
             ephemeral=True,
         )
 
-    @slash_command_with_cooldown(name="set_chat_model", description="Set the LLM to use for the chat assistant")
+    @slash_command_with_cooldown(name="set_chat_model", description="Set the LLM for chat and channel summaries")
     async def set_chat_model(
         self,
         inter: disnake.ApplicationCommandInteraction,

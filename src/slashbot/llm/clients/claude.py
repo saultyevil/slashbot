@@ -64,14 +64,13 @@ class ClaudeClient(AbstractClient):
         return [
             {
                 "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": f"{image.mime_type}",
-                    "data": f"{image.b64image}",
-                },
+                "source": (
+                    {"type": "base64", "media_type": image.mime_type, "data": image.b64image}
+                    if image.b64image
+                    else {"type": "url", "url": image.url}
+                ),
             }
             for image in images
-            if image.b64image
         ]
 
     def _create_text_input_object(self, text: TextInput) -> dict:

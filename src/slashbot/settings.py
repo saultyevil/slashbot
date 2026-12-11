@@ -59,9 +59,9 @@ class ChatBotCogSettings(BaseCogSettings):
     rate_limit_interval : int
         Time interval for rate limiting (seconds).
     prefer_image_urls : bool
-        Prefer using image URLs in request to chat API.
+        Prefer HTTPS image URLs when the image MIME type is known.
     enable_web_search : bool
-        Enable using web searching.
+        Enable web search for Gemini chat replies.
 
     """
 

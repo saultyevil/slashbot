@@ -17,12 +17,16 @@ class LLM(Logger):
         The name of the LLM to use.
     system_prompt : str | None
         The system prompt to use for generation. Optional.
+    allow_web_search : bool
+        Whether this instance can use web search when enabled in the settings.
 
     """
 
     SUPPORTED_MODELS = ClaudeClient.SUPPORTED_MODELS + GeminiClient.SUPPORTED_MODELS
 
-    def __init__(self, model: str, system_prompt: str | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self, model: str, system_prompt: str | None = None, *, allow_web_search: bool = True, **kwargs: Any
+    ) -> None:
         """Initialise an LLM for the given model."""
         super().__init__(**kwargs)
 
@@ -34,7 +38,7 @@ class LLM(Logger):
         if model in ClaudeClient.SUPPORTED_MODELS:
             self._client: AbstractClient = ClaudeClient(**kwargs)
         elif model in GeminiClient.SUPPORTED_MODELS:
-            self._client = GeminiClient(**kwargs)
+            self._client = GeminiClient(allow_web_search=allow_web_search, **kwargs)
         else:
             error_message = f"Unknown model {model}. Supported models: {self.SUPPORTED_MODELS}"
             raise ValueError(error_message)

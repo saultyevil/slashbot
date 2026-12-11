@@ -2,7 +2,9 @@ import base64
 import time
 from dataclasses import dataclass, field
 from enum import Enum
+from mimetypes import guess_file_type
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -44,6 +46,10 @@ class ImageInput:
     url: str
     b64image: str | None = None
     mime_type: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.mime_type is None:
+            self.mime_type = guess_file_type(urlsplit(self.url).path)[0]
 
     def __len__(self) -> int:
         return 1
@@ -150,6 +156,7 @@ class LLMResponse:
     input_tokens: int
     output_tokens: int
     _original_response: Any = field(default=None, repr=False, compare=False)
+    source_urls: tuple[str, ...] = ()
 
 
 class LLMGenerationFailureError(Exception):

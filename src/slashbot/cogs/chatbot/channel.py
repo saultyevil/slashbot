@@ -37,7 +37,8 @@ class Channel(Logger):
         system_prompt = load_prompt("data/prompts/_summarise.yaml")
 
         self.channel_id: str = channel_id
-        self.llm: LLM = LLM(model, system_prompt=system_prompt.prompt)
+        self.llm: LLM = LLM(model, system_prompt=system_prompt.prompt, allow_web_search=False)
+        self._summary_llm = self.llm
 
         self.messages: list[ChannelMessage] = []
         self._tokens = 0
@@ -95,12 +96,18 @@ class Channel(Logger):
         self._tokens += tokens
         self.shrink_messages_to_token_window()
 
-    async def summarise(self, chat_prompt: str = "") -> LLMResponse:
+    async def summarise(self, chat_prompt: str = "", *, model: str | None = None) -> LLMResponse:
         """Summarise recent messages in the channel's current chat voice."""
+        # Use one tokenizer for retention so switching models preserves the counted transcript.
+        if model is None or model == self.model:
+            self._summary_llm = self.llm
+        elif model != self._summary_llm.model:
+            self._summary_llm = LLM(model, system_prompt=self.system_prompt, allow_web_search=False)
+
         transcript = [message.entry for message in self.messages]
         payload = json.dumps({"chat_prompt": chat_prompt, "transcript": transcript}, ensure_ascii=False)
         try:
-            response = await self.llm.generate_response(LLMInput(TextInput(payload)))
+            response = await self._summary_llm.generate_response(LLMInput(TextInput(payload)))
         except LLMGenerationFailureError as exc:
             self.log_warning("Channel summary generation failed: messages=%d error=%s", len(transcript), exc)
             return LLMResponse(

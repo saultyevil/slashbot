@@ -1,7 +1,7 @@
 import base64
 import re
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 from google import genai
 from google.genai import types
@@ -29,26 +29,28 @@ class GeminiClient(AbstractClient):
     SEARCH_MODELS = VISION_MODELS
     AUDIO_MODELS = ()
     VIDEO_MODELS = VISION_MODELS
+    MAX_VIDEOS_PER_REQUEST = 10
 
     YOUTUBE_URL_RE = re.compile(r"https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/", re.IGNORECASE)
 
     SUPPORTED_MODELS = VISION_MODELS
 
     # Lowest thinking level each model supports; 3.8 Flash has no "minimal"
-    THINKING_LEVELS = {
-        "gemini-3.8-flash": "low",
-        "gemini-3.6-flash": "minimal",
-        "gemini-3.5-flash-lite": "minimal",
+    THINKING_LEVELS: ClassVar[dict[str, types.ThinkingLevel]] = {
+        "gemini-3.8-flash": types.ThinkingLevel.LOW,
+        "gemini-3.6-flash": types.ThinkingLevel.MINIMAL,
+        "gemini-3.5-flash-lite": types.ThinkingLevel.MINIMAL,
     }
 
     ## magic methods
 
-    def __init__(self, **kwargs: dict[str, Any]) -> None:
+    def __init__(self, *, allow_web_search: bool = True, **kwargs: Any) -> None:
         """Initialise a Gemini client with the given arguments."""
         super().__init__(**kwargs)
 
         self.provider = "google"
         self._client = genai.Client(api_key=get_settings().keys.gemini)
+        self._allow_web_search = allow_web_search
 
     ## private member functions
 
@@ -73,9 +75,12 @@ class GeminiClient(AbstractClient):
         if not isinstance(images, list):
             images = [images]
         return [
-            {"inline_data": {"mime_type": image.mime_type, "data": base64.b64decode(image.b64image)}}
+            (
+                {"inline_data": {"mime_type": image.mime_type, "data": base64.b64decode(image.b64image)}}
+                if image.b64image
+                else {"file_data": {"mime_type": image.mime_type, "file_uri": image.url}}
+            )
             for image in images
-            if image.b64image
         ]
 
     def _create_text_input_object(self, text: TextInput) -> dict:
@@ -143,6 +148,22 @@ class GeminiClient(AbstractClient):
         # Gemini fetches public YouTube videos itself, so only the URL is sent
         return [{"file_data": {"file_uri": video.url}} for video in videos if self.YOUTUBE_URL_RE.match(video.url)]
 
+    def transform_input_to_payload(self, model: str, content: LLMInput | list[LLMInput]) -> list[dict]:
+        """Keep the newest YouTube videos within the per-request limit."""
+        payload = super().transform_input_to_payload(model, content)
+        videos_remaining = self.MAX_VIDEOS_PER_REQUEST
+        for message in reversed(payload):
+            parts = []
+            for part in reversed(message["parts"]):
+                # Only YouTube video parts omit a MIME type when sending a file URI.
+                if "file_data" in part and "mime_type" not in part["file_data"]:
+                    if videos_remaining == 0:
+                        continue
+                    videos_remaining -= 1
+                parts.append(part)
+            message["parts"] = parts[::-1]
+        return payload
+
     async def _send_request(
         self,
         model: str,
@@ -170,7 +191,8 @@ class GeminiClient(AbstractClient):
         content_count = len(content) if isinstance(content, list) else 1
         self.log_debug("Sending Gemini request: model=%s messages=%d", model, content_count)
 
-        use_search = get_settings().cogs.chatbot.enable_web_search and model in self.SEARCH_MODELS
+        settings = get_settings().cogs.chatbot
+        use_search = self._allow_web_search and settings.enable_web_search and model in self.SEARCH_MODELS
 
         try:
             response = await self._client.aio.models.generate_content(
@@ -178,8 +200,8 @@ class GeminiClient(AbstractClient):
                 contents=content,  # type: ignore
                 config=types.GenerateContentConfig(
                     system_instruction=system_prompt if system_prompt else None,
-                    max_output_tokens=get_settings().cogs.chatbot.max_output_tokens,
-                    thinking_config=types.ThinkingConfig(thinking_level=self.THINKING_LEVELS[model]),  # type: ignore
+                    max_output_tokens=settings.max_output_tokens,
+                    thinking_config=types.ThinkingConfig(thinking_level=self.THINKING_LEVELS[model]),
                     tools=[types.Tool(google_search=types.GoogleSearch())] if use_search else None,
                 ),
             )
@@ -202,25 +224,39 @@ class GeminiClient(AbstractClient):
         metadata = response.candidates[0].grounding_metadata
         if metadata and metadata.web_search_queries:
             self.log_debug("Gemini searched the web: queries=%s", metadata.web_search_queries)
+        chunks = metadata.grounding_chunks if metadata else None
+        source_urls = tuple(dict.fromkeys(chunk.web.uri for chunk in chunks or [] if chunk.web and chunk.web.uri))
 
         usage = response.usage_metadata
         input_tokens = (usage.prompt_token_count or 0) if usage else 0
         output_tokens = (usage.candidates_token_count or 0) if usage else 0
+        total_tokens = input_tokens + output_tokens
+        if usage:
+            total_tokens = usage.total_token_count
+            if total_tokens is None:
+                total_tokens = (
+                    input_tokens
+                    + output_tokens
+                    + (usage.thoughts_token_count or 0)
+                    + (usage.tool_use_prompt_token_count or 0)
+                )
 
         self.log_info(
-            "Gemini request completed: model=%s duration=%.2fs input_tokens=%d output_tokens=%d",
+            "Gemini request completed: model=%s duration=%.2fs input_tokens=%d output_tokens=%d total_tokens=%d",
             model,
             time.perf_counter() - request_started,
             input_tokens,
             output_tokens,
+            total_tokens,
         )
 
         return LLMResponse(
             message=text_response,
-            tokens_used=input_tokens + output_tokens,
+            tokens_used=total_tokens,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             _original_response=response,
+            source_urls=source_urls,
         )
 
     ## public interface

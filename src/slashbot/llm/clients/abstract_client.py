@@ -76,7 +76,7 @@ class AbstractClient(Logger, metaclass=ABCMeta):
 
         return payload
 
-    def transform_input_to_payload(self, model: str, content: LLMInput | list[LLMInput]) -> dict | list[dict]:
+    def transform_input_to_payload(self, model: str, content: LLMInput | list[LLMInput]) -> list[dict]:
         """Create a request JSON for the current LLM model.
 
         Parameters
