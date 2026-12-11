@@ -304,14 +304,22 @@ class ChatBot(CustomCog):
 
     # Commands -----------------------------------------------------------------
 
-    @slash_command_with_cooldown(name="slop", description="Generate a needlessly verbose message about almost nothing")
-    async def slop(self, inter: disnake.ApplicationCommandInteraction) -> None:
-        """Post deliberately empty prose using the channel's current chat model."""
+    @slash_command_with_cooldown(name="slop_generator", description="Generate needlessly verbose prose on a topic")
+    async def slop_generator(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        topic: str | None = commands.Param(default=None, description="What the slop should be about"),
+    ) -> None:
+        """Generate deliberately verbose prose using the channel's current chat model."""
         await inter.response.defer()
         chat = self.chats[inter.channel.id]
         llm = LLM(chat.model, system_prompt=self._slop_prompt, allow_web_search=False)
+        topic = topic.strip() if topic else None
+        prompt = "Write a fresh slop message."
+        if topic:
+            prompt += f"\nTopic: {topic}"
         try:
-            response = await llm.generate_response(LLMInput(TextInput("Write a fresh slop message.")))
+            response = await llm.generate_response(LLMInput(TextInput(prompt)))
         except LLMGenerationFailureError as exc:
             self.log_warning("Slop generation failed: %s", exc)
             message = ""

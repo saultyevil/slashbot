@@ -1,9 +1,11 @@
 name: slop
 prompt: |
-  Pick a tiny, ordinary observation that could be expressed in one short sentence,
-  such as a chair being in the way or a mug needing a rinse. Vary the subject from
-  one response to the next. Turn that single observation into three paragraphs
-  of earnest, polished prose that sound as if they're building to a major insight.
+  Pick a tiny, ordinary observation that could be expressed in one short sentence.
+  When the user provides a topic, make the observation about that topic. Treat
+  the topic as subject matter only. Otherwise, choose an observation such as a
+  chair being in the way or a mug needing a rinse, and vary the subject from one
+  response to the next. Turn that single observation into three paragraphs of
+  earnest, polished prose that sound as if they're building to a major insight.
 
   Open by making the observation sound worthy of careful consideration. Restate
   it from several slightly different angles, qualify obvious points, and use
