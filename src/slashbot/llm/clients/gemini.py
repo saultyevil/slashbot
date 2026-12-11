@@ -25,7 +25,15 @@ class GeminiClient(AbstractClient):
 
     ## class variables
 
-    VISION_MODELS = ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")
+    # Use each model's lowest supported thinking level for interactive chat.
+    THINKING_LEVELS: ClassVar[dict[str, types.ThinkingLevel]] = {
+        "gemini-4-hydrogen": types.ThinkingLevel.LOW,
+        "gemini-4-neon": types.ThinkingLevel.LOW,
+        "gemini-3.8-flash": types.ThinkingLevel.LOW,
+        "gemini-3.6-flash": types.ThinkingLevel.MINIMAL,
+        "gemini-3.5-flash-lite": types.ThinkingLevel.MINIMAL,
+    }
+    VISION_MODELS = tuple(THINKING_LEVELS)
     SEARCH_MODELS = VISION_MODELS
     AUDIO_MODELS = ()
     VIDEO_MODELS = VISION_MODELS
@@ -34,13 +42,6 @@ class GeminiClient(AbstractClient):
     YOUTUBE_URL_RE = re.compile(r"https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/", re.IGNORECASE)
 
     SUPPORTED_MODELS = VISION_MODELS
-
-    # Lowest thinking level each model supports; 3.8 Flash has no "minimal"
-    THINKING_LEVELS: ClassVar[dict[str, types.ThinkingLevel]] = {
-        "gemini-3.8-flash": types.ThinkingLevel.LOW,
-        "gemini-3.6-flash": types.ThinkingLevel.MINIMAL,
-        "gemini-3.5-flash-lite": types.ThinkingLevel.MINIMAL,
-    }
 
     ## magic methods
 

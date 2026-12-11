@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from disnake import Message
 
 CLAUDE_MODEL = "claude-haiku-5-5"
-GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = "gemini-4-hydrogen"
 IMAGE_URL = "https://example.org/image.png?signature=test"
 
 
@@ -88,23 +88,39 @@ async def test_discord_preferred_image_url_is_sent_to_both_clients(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "thinking_level"),
+    [
+        ("gemini-4-hydrogen", "LOW"),
+        ("gemini-4-neon", "LOW"),
+        ("gemini-3.8-flash", "LOW"),
+        ("gemini-3.6-flash", "MINIMAL"),
+        ("gemini-3.5-flash-lite", "MINIMAL"),
+    ],
+)
 async def test_gemini_limits_videos_and_reports_total_usage(
     gemini_requests: list[tuple[str, dict[str, Any]]],
+    model: str,
+    thinking_level: str,
 ) -> None:
-    """Use the same capped payload for counting and generation."""
+    """Route each model with its thinking level and the same capped payload for counting and generation."""
     videos = [VideoInput(f"https://youtu.be/{number:011d}") for number in range(12)]
     turns = [
         LLMInput(TextInput("Old videos."), videos=videos[:4]),
         LLMInput(TextInput("Old response."), role=InputRole.assistant),
         LLMInput(TextInput("New videos."), videos=videos[4:], images=ImageInput(IMAGE_URL)),
     ]
-    llm = LLM(GEMINI_MODEL)
+    assert model in Chats.SUPPORTED_MODELS
+    llm = LLM(model)
     await llm.count_tokens(turns)
     reply = await llm.generate_response(turns)
 
-    count, generation = (body for _, body in gemini_requests)
+    (count_path, count), (generation_path, generation) = gemini_requests
+    assert count_path.endswith(f"/{model}:countTokens")
+    assert generation_path.endswith(f"/{model}:generateContent")
     assert count["contents"] == generation["contents"]
     assert generation["tools"] == [{"googleSearch": {}}]
+    assert generation["generationConfig"]["thinkingConfig"]["thinking_level"] == thinking_level
     file_uris = [
         part["fileData"]["file_uri"] for turn in generation["contents"] for part in turn["parts"] if "fileData" in part
     ]
