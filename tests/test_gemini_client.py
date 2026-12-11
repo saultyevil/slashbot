@@ -74,6 +74,19 @@ async def gemini_requests(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list
 
 
 @pytest.mark.asyncio
+async def test_chat_accepts_default_model_with_surrounding_whitespace(
+    gemini_requests: list[tuple[str, dict[str, Any]]],
+) -> None:
+    """Use the canonical model ID for a padded default model value."""
+    chat = Chats(f" {GEMINI_MODEL} ", "Plain voice.")["1"]
+
+    await chat.llm.generate_response(LLMInput(TextInput("Hello.")))
+
+    assert chat.model == GEMINI_MODEL
+    assert gemini_requests[-1][0].endswith(f"/{GEMINI_MODEL}:generateContent")
+
+
+@pytest.mark.asyncio
 async def test_discord_preferred_image_url_is_sent_to_both_clients(
     gemini_requests: list[tuple[str, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
 ) -> None:

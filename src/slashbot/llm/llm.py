@@ -30,17 +30,17 @@ class LLM(Logger):
         """Initialise an LLM for the given model."""
         super().__init__(**kwargs)
 
-        self.model: str = model
+        self.model: str = model.strip()
         self.system_prompt: str | None = system_prompt
 
         self.prompt_tokens: int | None = None
 
-        if model in ClaudeClient.SUPPORTED_MODELS:
+        if self.model in ClaudeClient.SUPPORTED_MODELS:
             self._client: AbstractClient = ClaudeClient(**kwargs)
-        elif model in GeminiClient.SUPPORTED_MODELS:
+        elif self.model in GeminiClient.SUPPORTED_MODELS:
             self._client = GeminiClient(allow_web_search=allow_web_search, **kwargs)
         else:
-            error_message = f"Unknown model {model}. Supported models: {self.SUPPORTED_MODELS}"
+            error_message = f"Unknown model {model!r}. Supported models: {self.SUPPORTED_MODELS}"
             raise ValueError(error_message)
 
         self.provider: str = self._client.provider
