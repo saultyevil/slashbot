@@ -40,6 +40,7 @@ class Messages:
     def clear(self) -> None:
         """Clear all the messages."""
         self.messages = []
+        self.tokens = 0
 
     def remove_message(self, index: int) -> LLMInput:
         """Remove a message.

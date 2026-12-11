@@ -1,4 +1,5 @@
 import base64
+import re
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -11,6 +12,7 @@ import httpx
 from slashbot.logger import Logger
 
 LOGGER = Logger(prepend_msg="[LLM image]")
+YOUTUBE_VIDEO_URL = re.compile(r"https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/", re.IGNORECASE)
 
 if TYPE_CHECKING:
     from slashbot.llm import LLM
@@ -91,6 +93,11 @@ class VideoInput:
     url: str
     b64video: str | None = None
     mime_type: str | None = None
+
+    @property
+    def is_youtube(self) -> bool:
+        """Return whether the video URL points to YouTube."""
+        return YOUTUBE_VIDEO_URL.match(self.url) is not None
 
     def __len__(self) -> int:
         return 1

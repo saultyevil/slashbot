@@ -1,5 +1,4 @@
 import base64
-import re
 import time
 from typing import Any, ClassVar
 
@@ -38,8 +37,6 @@ class GeminiClient(AbstractClient):
     AUDIO_MODELS = ()
     VIDEO_MODELS = VISION_MODELS
     MAX_VIDEOS_PER_REQUEST = 10
-
-    YOUTUBE_URL_RE = re.compile(r"https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/", re.IGNORECASE)
 
     SUPPORTED_MODELS = VISION_MODELS
 
@@ -147,7 +144,7 @@ class GeminiClient(AbstractClient):
         if not isinstance(videos, list):
             videos = [videos]
         # Gemini fetches public YouTube videos itself, so only the URL is sent
-        return [{"file_data": {"file_uri": video.url}} for video in videos if self.YOUTUBE_URL_RE.match(video.url)]
+        return [{"file_data": {"file_uri": video.url}} for video in videos if video.is_youtube]
 
     def transform_input_to_payload(self, model: str, content: LLMInput | list[LLMInput]) -> list[dict]:
         """Keep the newest YouTube videos within the per-request limit."""

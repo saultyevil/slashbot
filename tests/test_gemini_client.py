@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -14,9 +14,18 @@ from google import genai
 from google.genai import types
 
 from slashbot.cogs.chatbot.channel import Channel
-from slashbot.cogs.chatbot.chat import Chats
+from slashbot.cogs.chatbot.chat import Chat, Chats
 from slashbot.cogs.chatbot.cog import ChatBot
-from slashbot.llm import LLM, ImageInput, InputRole, LLMInput, TextInput, VideoInput
+from slashbot.llm import (
+    LLM,
+    ImageInput,
+    InputRole,
+    LLMGenerationFailureError,
+    LLMInput,
+    LLMResponse,
+    TextInput,
+    VideoInput,
+)
 from slashbot.settings import get_settings
 
 if TYPE_CHECKING:
@@ -151,3 +160,48 @@ async def test_summary_uses_selected_chat_model_without_search(
     assert transcript["transcript"][0]["text"] == "Retained message."
     assert transcript["chat_prompt"] == "Plain voice."
     assert reply.message == "The answer."
+
+
+@pytest.mark.asyncio
+async def test_chat_replays_only_the_latest_youtube_video(
+    gemini_requests: list[tuple[str, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep one video through follow-ups and replace it after a successful reply."""
+    chat = Chat("video-test", GEMINI_MODEL, "Plain voice.")
+    monkeypatch.setattr(chat, "_log_chat", Mock())
+    count = AsyncMock(return_value=5)
+    monkeypatch.setattr(chat.llm, "count_tokens", count)
+    chat.llm.prompt_tokens = 10
+    first, latest, replacement = [VideoInput(f"https://youtu.be/{number:011d}") for number in range(3)]
+    sent: list[list[str]] = []
+    failed_request = 3
+
+    async def generate(messages: list[LLMInput]) -> LLMResponse:
+        payload = await chat.llm.assemble_input_payload(messages)
+        sent.append(
+            [part["file_data"]["file_uri"] for turn in payload for part in turn["parts"] if "file_data" in part]
+        )
+        if len(sent) == failed_request:
+            error_message = "Provider request failed"
+            raise LLMGenerationFailureError(error_message)
+        input_tokens = 100 + len(sent) * 20
+        return LLMResponse("Reply", tokens_used=input_tokens + 5, input_tokens=input_tokens, output_tokens=5)
+
+    monkeypatch.setattr(chat.llm, "generate_response", generate)
+    await chat.chat("Alex", LLMInput(TextInput("Original message"), videos=[first, latest]))
+    await chat.chat("Alex", LLMInput(TextInput("Follow-up")))
+    count.assert_not_awaited()
+
+    await chat.chat("Alex", LLMInput(TextInput("New video"), videos=replacement))
+    assert chat.messages[0].videos == [latest]
+    await chat.chat("Alex", LLMInput(TextInput("Retry video"), videos=replacement))
+    await chat.chat("Alex", LLMInput(TextInput("Another follow-up")))
+
+    assert sent == [[latest.url], [latest.url], [replacement.url], [replacement.url], [replacement.url]]
+    assert chat.messages[0].text.text.endswith("Original message")
+    assert chat.messages[0].videos == []
+    assert [video for turn in chat.messages for video in turn.videos] == [replacement]
+    assert chat.messages[0].tokens == count.return_value
+    assert chat.tokens == sum(turn.tokens for turn in chat.messages)
+    assert [call.args[0].videos for call in count.await_args_list] == [[], []]
+    assert gemini_requests == []

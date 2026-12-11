@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import logging
 import threading
+from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 from textwrap import shorten
 from typing import Any
@@ -162,6 +163,29 @@ class Chat(Logger):
 
         self.log_debug("Removed %d tokens from %d messages", tokens_removed, messages_removed)
 
+    @staticmethod
+    async def _keep_latest_youtube_video(messages: list[LLMInput], llm: LLM) -> None:
+        """Trim copies of turns for the request so a failed reply keeps the previous video."""
+        keep_youtube = True
+        for index in range(len(messages) - 1, -1, -1):
+            message = messages[index]
+            if not message.videos:
+                continue
+            videos = []
+            for video in reversed(message.videos):  # type: ignore[arg-type]
+                if video.is_youtube:
+                    if not keep_youtube:
+                        continue
+                    keep_youtube = False
+                videos.append(video)
+            if len(videos) == len(message.videos):
+                continue
+
+            updated_message = replace(message, videos=videos[::-1])
+            if index < len(messages) - 1:
+                await updated_message.count_tokens(llm)
+            messages[index] = updated_message
+
     async def _write_chat_log(
         self, log_path: str, timestamp: str, username: str, request: str, response: LLMResponse
     ) -> None:
@@ -240,27 +264,30 @@ class Chat(Logger):
         await self.shrink_images_to_window()
         await self.shrink_messages_to_token_window()
 
-        starting_tokens = self.messages.tokens
+        llm = self.llm
+        history = self.messages.messages
         now_ts = datetime.datetime.now(tz=datetime.UTC).strftime("%a %d %b %Y %H:%M:%S %Z")
         content.text.text = f"{username} [{now_ts}]: " + content.text.text.strip()
         messages = self.messages + content
 
         generation_failed = False
         try:
-            response = await self.llm.generate_response(messages)
+            await self._keep_latest_youtube_video(messages, llm)
+            response = await llm.generate_response(messages)
         except LLMGenerationFailureError as exc:
             generation_failed = True
             response = LLMResponse(
                 message=f"Failed to generate a response: {exc!s}", tokens_used=0, input_tokens=0, output_tokens=0
             )
         self._log_chat(now_ts, username, repr(messages), response)
-        if generation_failed:
+        if generation_failed or history is not self.messages.messages or llm is not self.llm:
             return response
 
+        history[:] = messages[:-1]
+        starting_tokens = sum(message.tokens for message in history)
+        self.messages.tokens = starting_tokens
         assistant_content = LLMInput(text=TextInput(response.message), role=InputRole.assistant)
-        self.messages.append_message(
-            content, response.input_tokens - starting_tokens - (self.llm.prompt_tokens if self.llm.prompt_tokens else 0)
-        )
+        self.messages.append_message(messages[-1], response.input_tokens - starting_tokens - (llm.prompt_tokens or 0))
         self.messages.append_message(assistant_content, response.output_tokens)
         await self.shrink_messages_to_token_window()
 
