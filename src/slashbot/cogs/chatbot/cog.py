@@ -23,6 +23,7 @@ YOUTUBE_LINK_RE = re.compile(
     r"https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?[^\s<>]*v=|shorts/|live/)|youtu\.be/)[\w-]{11}[^\s<>]*",
     re.IGNORECASE,
 )
+_SLOP_PROMPT_PATH = Path("data/prompts/commands/slop.yaml")
 
 _PROMPTS_LIST = [load_prompt(path) for path in Path("data/prompts").glob("*.yaml") if not str(path).startswith("_")]
 AVAILABLE_PROMPTS = {prompt.name.capitalize(): prompt.path for prompt in _PROMPTS_LIST}
@@ -46,7 +47,6 @@ class ChatBot(CustomCog):
         default_prompt = load_prompt(settings.default_chat_prompt)
         self.chats = Chats(settings.default_model, default_prompt.prompt)
         self.channels = Channels(settings.default_model)
-        self._slop_prompt = load_prompt("data/prompts/commands/slop.yaml").prompt
 
         self._lock = asyncio.Lock()
 
@@ -312,8 +312,14 @@ class ChatBot(CustomCog):
     ) -> None:
         """Generate deliberately verbose prose using the channel's current chat model."""
         await inter.response.defer()
+        try:
+            system_prompt = await asyncio.to_thread(load_prompt, _SLOP_PROMPT_PATH)
+        except Exception:  # noqa: BLE001
+            await inter.edit_original_response(content="Couldn't load the slop prompt. Try again later.")
+            return
+
         chat = self.chats[inter.channel.id]
-        llm = LLM(chat.model, system_prompt=self._slop_prompt, allow_web_search=False)
+        llm = LLM(chat.model, system_prompt=system_prompt.prompt, allow_web_search=False)
         topic = topic.strip() if topic else None
         prompt = "Write a fresh slop message."
         if topic:

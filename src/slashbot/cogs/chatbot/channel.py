@@ -34,7 +34,7 @@ class Channel(Logger):
         """Create a channel summary."""
         super().__init__(**kwargs, prepend_msg=f"[Channel {channel_id}]")
 
-        system_prompt = load_prompt("data/prompts/_summarise.yaml")
+        system_prompt = load_prompt("data/prompts/commands/summarise.yaml")
 
         self.channel_id: str = channel_id
         self.llm: LLM = LLM(model, system_prompt=system_prompt.prompt, allow_web_search=False)

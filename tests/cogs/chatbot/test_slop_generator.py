@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, Mock
@@ -55,3 +56,31 @@ async def test_slop_generator_topic(topic: str | None, expected_prompt: str, mon
     inter.response.defer.assert_awaited_once()
     inter.edit_original_response.assert_awaited_once()
     assert inter.edit_original_response.await_args.kwargs["content"] == "Generated slop."
+
+
+@pytest.mark.asyncio
+async def test_slop_generator_reloads_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the current prompt on each invocation, even if it was missing at startup."""
+    prompt_path = tmp_path / "slop.yaml"
+    monkeypatch.setattr(chatbot_cog, "_SLOP_PROMPT_PATH", prompt_path)
+    monkeypatch.setattr(get_settings().keys, "claude", "test-api-key")
+    cog = ChatBot(cast("CustomInteractionBot", SimpleNamespace(db=None)))
+    generate = AsyncMock(
+        return_value=LLMResponse(message="Generated slop.", tokens_used=0, input_tokens=0, output_tokens=0)
+    )
+    llm = Mock(return_value=SimpleNamespace(generate_response=generate))
+    monkeypatch.setattr(chatbot_cog, "LLM", llm)
+    inter = SimpleNamespace(
+        channel=SimpleNamespace(id=1), response=SimpleNamespace(defer=AsyncMock()), edit_original_response=AsyncMock()
+    )
+
+    await ChatBot.slop_generator.callback(cog, inter, None)
+    assert (
+        inter.edit_original_response.await_args.kwargs["content"] == "Couldn't load the slop prompt. Try again later."
+    )
+    llm.assert_not_called()
+
+    for prompt in ("First prompt.", "Edited prompt."):
+        prompt_path.write_text(f"name: slop\nprompt: {prompt}\n", encoding="utf-8")
+        await ChatBot.slop_generator.callback(cog, inter, None)
+        assert llm.call_args.kwargs["system_prompt"] == prompt
