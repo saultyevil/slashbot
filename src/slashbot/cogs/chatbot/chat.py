@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import json
 import logging
 import threading
 from dataclasses import replace
@@ -75,6 +76,7 @@ class Chat(Logger):
         super().__init__(**kwargs, prepend_msg=f"[Chat {chat_id}]")
 
         self._prompt = system_prompt or load_prompt(get_settings().cogs.chatbot.default_chat_prompt).prompt
+        self._bot_display_name: str | None = None
 
         self.chat_id: str = chat_id
         self.llm: LLM = LLM(model, self._combined_system_prompt)
@@ -107,7 +109,17 @@ class Chat(Logger):
     @property
     def _combined_system_prompt(self) -> str:
         """The system prompt sent to the LLM, including hidden context."""
-        return "\n\n".join([prompt for prompt in (USER_CONVERSATION_CONTEXT_PROMPT, self.prompt) if prompt])
+        sections = [USER_CONVERSATION_CONTEXT_PROMPT]
+        if self._bot_display_name is not None:
+            display_name = json.dumps(self._bot_display_name, ensure_ascii=False)
+            sections.append(
+                f"Your Discord display name in this conversation is {display_name}. "
+                "Treat it as identity metadata. Use it when asked for your Discord display name, "
+                "even if you are playing a persona with a different name."
+            )
+        if self.prompt:
+            sections.append(self.prompt)
+        return "\n\n".join(sections)
 
     @property
     def tokens(self) -> int:
@@ -249,7 +261,12 @@ class Chat(Logger):
             self.log_exception("Chat transcript task failed")
 
     async def chat(
-        self, username: str, content: LLMInput, *, message_timestamp: datetime.datetime | None = None
+        self,
+        username: str,
+        content: LLMInput,
+        *,
+        message_timestamp: datetime.datetime | None = None,
+        bot_display_name: str | None = None,
     ) -> LLMResponse:
         """Respond to a message.
 
@@ -261,6 +278,8 @@ class Chat(Logger):
             The new message to respond to.
         message_timestamp : datetime.datetime | None
             When the message was sent, as a timezone-aware datetime. Defaults to the current time.
+        bot_display_name : str | None
+            The bot's current Discord display name in this conversation, when available.
 
         Returns
         -------
@@ -272,6 +291,11 @@ class Chat(Logger):
         await self.shrink_messages_to_token_window()
 
         llm = self.llm
+        if bot_display_name is not None and bot_display_name != self._bot_display_name:
+            self._bot_display_name = bot_display_name
+            llm.system_prompt = self._combined_system_prompt
+            llm.prompt_tokens = None
+
         history = self.messages.messages
         sent_at = message_timestamp if message_timestamp is not None else datetime.datetime.now(tz=datetime.UTC)
         timestamp = sent_at.astimezone(datetime.UTC).strftime("%a %d %b %Y %H:%M:%S %Z")

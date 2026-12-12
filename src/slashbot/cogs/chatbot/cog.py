@@ -180,8 +180,13 @@ class ChatBot(CustomCog):
                 )
 
         async with self._lock:
+            bot_member = message.guild.me if message.guild is not None else None
+            bot_user = bot_member or self.bot.user
             response = await self.chats[message.channel.id].chat(
-                message.author.display_name, content, message_timestamp=message.created_at
+                message.author.display_name,
+                content,
+                message_timestamp=message.created_at,
+                bot_display_name=bot_user.display_name,
             )
 
         self.log_debug(

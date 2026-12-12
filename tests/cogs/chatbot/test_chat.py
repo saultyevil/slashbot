@@ -25,8 +25,11 @@ def disable_chat_file_logging(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_discord_message_prefix_reaches_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Send the Discord display name and creation time with the message text."""
+@pytest.mark.parametrize(("nickname", "expected_bot_name"), [(None, "Slashbot"), ("Quiz Bot", "Quiz Bot")])
+async def test_discord_message_prefix_reaches_model(
+    monkeypatch: pytest.MonkeyPatch, nickname: str | None, expected_bot_name: str
+) -> None:
+    """Send the user's message prefix and the bot's display name to the model."""
     monkeypatch.setattr(get_settings().keys, "claude", "test-api-key")
     bot = SimpleNamespace(db=None, user=SimpleNamespace(display_name="Slashbot"))
     cog = ChatBot(cast("CustomInteractionBot", bot))
@@ -37,6 +40,7 @@ async def test_discord_message_prefix_reaches_model(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(chat.llm, "generate_response", generate)
     message = SimpleNamespace(
         channel=SimpleNamespace(id=1),
+        guild=SimpleNamespace(me=SimpleNamespace(display_name=nickname)) if nickname is not None else None,
         author=SimpleNamespace(display_name="Alex Lee"),
         created_at=datetime(2026, 12, 12, 14, 5, tzinfo=UTC),
         content="@Slashbot Are we still meeting?",
@@ -53,6 +57,17 @@ async def test_discord_message_prefix_reaches_model(monkeypatch: pytest.MonkeyPa
     assert user_turn.role == InputRole.user
     assert user_turn.text.text == "Alex Lee [Sat 12 Dec 2026 14:05:00 UTC]: Are we still meeting?"
     assert chat.messages[1].text.text == "Yes."
+    assert f'Your Discord display name in this conversation is "{expected_bot_name}".' in chat.llm.system_prompt
+
+    chat.llm.prompt_tokens = 10
+    bot_in_conversation = message.guild.me if message.guild is not None else bot.user
+    bot_in_conversation.display_name = "New Display Name"
+    await cog._get_assistant_response(cast("Message", message))  # noqa: SLF001
+
+    assert 'Your Discord display name in this conversation is "New Display Name".' in chat.llm.system_prompt
+    assert f'"{expected_bot_name}"' not in chat.llm.system_prompt
+    assert chat.llm.prompt_tokens is None
+    assert generate.await_args.args[0][0] is user_turn
 
 
 @pytest.mark.asyncio
