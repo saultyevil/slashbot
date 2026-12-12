@@ -20,19 +20,22 @@ from slashbot.llm import (
 from slashbot.logger import Logger
 from slashbot.settings import get_settings
 
-USER_CONVERSATION_CONTEXT_PROMPT = """Each user message is prefixed with their username in the format
-"Username [Timestamp of message]: message". You **SHOULD NOT** respond in this format. Only respond with your actual
-response with no metadata, such as what is sent to you.
+USER_CONVERSATION_CONTEXT_PROMPT = """Each incoming user turn starts with a prefix in this exact format:
+`Username [Timestamp of message]: `. For example, `Alex [Sat 12 Dec 2026 14:05:00 UTC]: Are we still meeting?`
+was sent by Alex at 14:05 UTC. The username is the sender's Discord display name, and the timestamp is when
+the message was sent, in UTC. Treat the prefix as conversation metadata. The message body starts after the
+colon and space that follow the closing bracket. If the body starts with "Previous message to respond to:",
+that quoted text is reply context for the current sender's message.
 
 Multiple users may be talking simultaneously on different topics. When responding, identify which user sent the most
 recent message and respond to their query. Use the conversation history to maintain context for each user's
-individual topic thread. Do not conflate separate users' conversations. **Never include a username prefix in your own
-responses, including the name of the persona you are role playing as.**
+individual topic thread. Do not conflate separate users' conversations. Return only your reply text. Never
+prepend a username, persona name, timestamp, or other message metadata to your reply.
 
 If a user's latest message clearly pivots to engage with another user's topic rather than continuing their own, respond
 in the context of the topic they are now discussing. Use common sense to determine whether a message is a continuation
 of the user's own thread or a deliberate shift to join another conversation/query/prompt from another user.
-""".replace("\n", " ")
+""".strip()
 
 
 CHAT_LOG_MAX_BYTES = 10 * 1024 * 1024
@@ -245,7 +248,9 @@ class Chat(Logger):
         if task.exception() is not None:
             self.log_exception("Chat transcript task failed")
 
-    async def chat(self, username: str, content: LLMInput) -> LLMResponse:
+    async def chat(
+        self, username: str, content: LLMInput, *, message_timestamp: datetime.datetime | None = None
+    ) -> LLMResponse:
         """Respond to a message.
 
         Parameters
@@ -254,6 +259,8 @@ class Chat(Logger):
             The username of the person who sent a message.
         content : LLMInput
             The new message to respond to.
+        message_timestamp : datetime.datetime | None
+            When the message was sent, as a timezone-aware datetime. Defaults to the current time.
 
         Returns
         -------
@@ -266,8 +273,9 @@ class Chat(Logger):
 
         llm = self.llm
         history = self.messages.messages
-        now_ts = datetime.datetime.now(tz=datetime.UTC).strftime("%a %d %b %Y %H:%M:%S %Z")
-        content.text.text = f"{username} [{now_ts}]: " + content.text.text.strip()
+        sent_at = message_timestamp if message_timestamp is not None else datetime.datetime.now(tz=datetime.UTC)
+        timestamp = sent_at.astimezone(datetime.UTC).strftime("%a %d %b %Y %H:%M:%S %Z")
+        content.text.text = f"{username} [{timestamp}]: " + content.text.text.strip()
         messages = self.messages + content
 
         generation_failed = False
@@ -279,7 +287,7 @@ class Chat(Logger):
             response = LLMResponse(
                 message=f"Failed to generate a response: {exc!s}", tokens_used=0, input_tokens=0, output_tokens=0
             )
-        self._log_chat(now_ts, username, repr(messages), response)
+        self._log_chat(timestamp, username, repr(messages), response)
         if generation_failed or history is not self.messages.messages or llm is not self.llm:
             return response
 

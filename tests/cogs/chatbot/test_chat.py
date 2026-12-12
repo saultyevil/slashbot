@@ -1,10 +1,19 @@
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock
 
 import pytest
 
 from slashbot.cogs.chatbot.chat import Chat
-from slashbot.llm import InputRole, LLMInput, TextInput
+from slashbot.cogs.chatbot.cog import ChatBot
+from slashbot.llm import InputRole, LLMInput, LLMResponse, TextInput
 from slashbot.settings import get_settings
+
+if TYPE_CHECKING:
+    from disnake import Message
+
+    from slashbot.bot.custom_bot import CustomInteractionBot
 
 model = "claude-haiku-4-5"
 
@@ -13,6 +22,37 @@ model = "claude-haiku-4-5"
 def disable_chat_file_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     """Prevent chat tests from writing transcript files."""
     monkeypatch.setattr(Chat, "_write_chat_log", AsyncMock())
+
+
+@pytest.mark.asyncio
+async def test_discord_message_prefix_reaches_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Send the Discord display name and creation time with the message text."""
+    monkeypatch.setattr(get_settings().keys, "claude", "test-api-key")
+    bot = SimpleNamespace(db=None, user=SimpleNamespace(display_name="Slashbot"))
+    cog = ChatBot(cast("CustomInteractionBot", bot))
+    cog.chats.model = model
+    chat = cog.chats[1]
+    response = LLMResponse("Yes.", tokens_used=20, input_tokens=19, output_tokens=1)
+    generate = AsyncMock(return_value=response)
+    monkeypatch.setattr(chat.llm, "generate_response", generate)
+    message = SimpleNamespace(
+        channel=SimpleNamespace(id=1),
+        author=SimpleNamespace(display_name="Alex Lee"),
+        created_at=datetime(2026, 12, 12, 14, 5, tzinfo=UTC),
+        content="@Slashbot Are we still meeting?",
+        clean_content="@Slashbot Are we still meeting?",
+        attachments=[],
+        embeds=[],
+        reference=None,
+    )
+
+    assert await cog._get_assistant_response(cast("Message", message)) is response  # noqa: SLF001
+
+    generate.assert_awaited_once()
+    (user_turn,) = generate.await_args.args[0]
+    assert user_turn.role == InputRole.user
+    assert user_turn.text.text == "Alex Lee [Sat 12 Dec 2026 14:05:00 UTC]: Are we still meeting?"
+    assert chat.messages[1].text.text == "Yes."
 
 
 @pytest.mark.asyncio

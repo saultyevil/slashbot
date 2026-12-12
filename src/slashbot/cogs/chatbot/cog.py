@@ -180,7 +180,9 @@ class ChatBot(CustomCog):
                 )
 
         async with self._lock:
-            response = await self.chats[message.channel.id].chat(message.author.display_name, content)
+            response = await self.chats[message.channel.id].chat(
+                message.author.display_name, content, message_timestamp=message.created_at
+            )
 
         self.log_debug(
             "Chat response generated: channel=%s duration=%.2fs images=%d videos=%d",
