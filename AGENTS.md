@@ -4,7 +4,7 @@
 
 Slashbot is a Python Discord bot built with Disnake. Features are delivered as cogs, with optional LLM-backed behaviour (Anthropic, Gemini and OpenAI clients) and a SQLite database accessed through SQLAlchemy.
 
-- **Language:** Python 3.13 (pinned in `.python-version`)
+- **Language:** Python 3.15.3 (pinned in `.python-version`)
 - **Framework:** Disnake
 - **Package manager:** [uv](https://docs.astral.sh/uv/)
 - **Database:** SQLite, with SQLAlchemy models and Alembic migrations
@@ -31,7 +31,7 @@ Follow the existing `__init__.py` setup pattern when adding a cog. Each cog is a
 
 ## Build, Run, and Check
 
-Use Python 3.13 and run these commands from the repository root.
+Use the Python version pinned in `.python-version` and run these commands from the repository root.
 
 - `uv sync` installs project and development dependencies.
 - `uv run slashbot --debug` runs the bot locally with cog reloading.

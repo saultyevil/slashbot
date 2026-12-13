@@ -5,14 +5,17 @@ values here and there.
 
 ## Deployment
 
-Slashbot is designed to be run using Docker. Slashbot requires multiple API keys which should be put in an .env file.
-Once you have configured your API keys, launch Slashbot using:
+Slashbot runs in Docker on Python 3.15.3. On a Raspberry Pi 4, use a 64-bit operating system for the ARM64 image.
+Once you have configured the required API keys in `.env`, build and launch Slashbot:
 
 ```bash
-docker compose up
+docker compose up --build
 ```
 
 ## Development
+
+The development environment uses Python 3.15.3, as pinned in `.python-version`. Use a current version of uv and run
+`uv sync` to set it up.
 
 Slashbot can be run in a debug mode with additional logging and automatic cog reloading when a change is detected.
 This is enabled with the `--debug` flag, e.g.:
