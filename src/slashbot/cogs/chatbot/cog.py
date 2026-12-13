@@ -1,4 +1,5 @@
 import asyncio
+import random
 import re
 import time
 from pathlib import Path
@@ -10,6 +11,7 @@ from disnake.ext import commands
 from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.bot.custom_cog import CustomCog
 from slashbot.bot.custom_command import slash_command_with_cooldown
+from slashbot.cogs.markov.cog import SEED_WORD_PATTERN
 from slashbot.llm import LLM, ImageInput, LLMGenerationFailureError, LLMInput, TextInput, VideoInput, load_prompt
 from slashbot.llm.models import LLMResponse
 from slashbot.messages import is_reply_to_slash_command_response, send_message_to_channel
@@ -24,6 +26,7 @@ YOUTUBE_LINK_RE = re.compile(
     re.IGNORECASE,
 )
 _SLOP_PROMPT_PATH = Path("data/prompts/commands/slop.yaml")
+_RANDOM_RESPONSE_PROMPT_PATH = Path("data/prompts/commands/random-response.yaml")
 
 _PROMPTS_LIST = [load_prompt(path) for path in Path("data/prompts").glob("*.yaml") if not str(path).startswith("_")]
 AVAILABLE_PROMPTS = {prompt.name.capitalize(): prompt.path for prompt in _PROMPTS_LIST}
@@ -94,14 +97,13 @@ class ChatBot(CustomCog):
         """
         if message.author.bot:
             return
-        mentioned_in_message = self.bot.user.mention in message.content
-        if await is_reply_to_slash_command_response(message) and not mentioned_in_message:
-            return
-
         bot_mentioned = self.bot.user in message.mentions
         message_in_dm = isinstance(message.channel, disnake.channel.DMChannel)
 
         if bot_mentioned or message_in_dm:
+            mentioned_in_message = self.bot.user.mention in message.content
+            if await is_reply_to_slash_command_response(message) and not mentioned_in_message:
+                return
             self.log_debug(
                 "Chat response requested: channel=%s message=%s author=%s dm=%s attachments=%d",
                 message.channel.id,
@@ -120,8 +122,102 @@ class ChatBot(CustomCog):
                 response.input_tokens,
                 response.output_tokens,
             )
+        else:
+            await self._maybe_send_random_response(message)
 
     # Methods
+
+    async def _is_eligible_for_random_response(self, message: disnake.Message) -> bool:
+        """Check whether an incoming message is eligible for a random reply.
+
+        Parameters
+        ----------
+        message : disnake.Message
+            The incoming message to check after direct chat requests have been handled.
+
+        Returns
+        -------
+        bool
+            Whether the message is part of an ordinary server conversation between users.
+
+        """
+        # Consider ordinary server messages and replies. Skip DMs, system events,
+        # application commands, webhook posts, and messages that mention a bot.
+        if (
+            message.guild is None
+            or message.type not in (disnake.MessageType.default, disnake.MessageType.reply)
+            or message.webhook_id is not None
+            or any(user.bot for user in message.mentions)
+        ):
+            return False
+
+        # A ?seed message already requests a response from the Markov cog when enabled.
+        if get_settings().cogs.markov.enabled and SEED_WORD_PATTERN.match(message.content.strip()):
+            return False
+
+        # Only replies have a conversation target left to check.
+        if message.type != disnake.MessageType.reply:
+            return True
+
+        reference = message.reference
+        # Without a message ID, we can't tell who the reply is directed at.
+        if reference is None or reference.message_id is None:
+            return False
+
+        referenced = reference.resolved or reference.cached_message
+        # Fetch the target only if Discord omitted it and it isn't cached.
+        if referenced is None:
+            try:
+                referenced = await message.channel.fetch_message(reference.message_id)
+            except disnake.HTTPException:
+                return False
+
+        # Require a real message from a person. This excludes deleted-message
+        # placeholders, bots with reply pings disabled, webhooks, and interaction responses.
+        return (
+            isinstance(referenced, disnake.Message)
+            and not referenced.author.bot
+            and referenced.webhook_id is None
+            and referenced.interaction_metadata is None
+        )
+
+    async def _maybe_send_random_response(self, message: disnake.Message) -> None:
+        """Sample an eligible message and generate a standalone reply.
+
+        Parameters
+        ----------
+        message : disnake.Message
+            The incoming message to consider for a random reply.
+
+        """
+        settings = get_settings()
+        chance = settings.cogs.chatbot.random_response_chance
+        if chance == 0 or not await self._is_eligible_for_random_response(message) or random.random() >= chance:
+            return
+
+        try:
+            prompt = await asyncio.to_thread(load_prompt, _RANDOM_RESPONSE_PROMPT_PATH)
+        except Exception:  # noqa: BLE001
+            self.log_exception("Failed to load the random response prompt")
+            return
+
+        content = LLMInput(
+            text=TextInput(message.clean_content.strip() or "[Message has no text]"),
+            images=await self._get_images_in_message(message),
+            videos=await self._get_videos_in_message(message),
+        )
+        try:
+            llm = LLM(settings.cogs.chatbot.random_response_model, system_prompt=prompt.prompt, allow_web_search=False)
+            response = await llm.generate_response(content)
+        except (ValueError, LLMGenerationFailureError) as exc:
+            self.log_warning("Random response generation failed: %s", exc)
+            return
+
+        reply = response.message.strip()
+        if reply:
+            max_chars = min(settings.discord.max_chars, 2000)
+            reply = shorten(reply, width=max_chars, placeholder="…") if len(reply) > max_chars else reply
+            await message.reply(reply, allowed_mentions=disnake.AllowedMentions.none())
 
     @profile
     async def _get_assitant_channel_summary(self, channel: Channel) -> LLMResponse:

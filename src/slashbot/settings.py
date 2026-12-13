@@ -62,6 +62,10 @@ class ChatBotCogSettings(BaseCogSettings):
         Prefer HTTPS image URLs when the image MIME type is known.
     enable_web_search : bool
         Enable web search for Gemini chat replies.
+    random_response_chance : float
+        Probability of responding to an eligible server message, from 0 to 1.
+    random_response_model : str
+        Supported LLM used to generate random responses.
 
     """
 
@@ -76,6 +80,8 @@ class ChatBotCogSettings(BaseCogSettings):
     rate_limit_interval: int
     prefer_image_urls: bool
     enable_web_search: bool
+    random_response_chance: float = Field(default=0.0, ge=0.0, le=1.0)
+    random_response_model: str = "claude-haiku-5-5"
 
 
 class MarkovCogSettings(BaseCogSettings):
