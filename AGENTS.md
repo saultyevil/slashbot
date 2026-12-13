@@ -22,6 +22,10 @@ Use four spaces, double quotes, and Ruff's 120-column formatting. Use `snake_cas
 
 Use pytest and pytest-asyncio. Place `test_*.py` modules in the relevant directory under `tests/`: `cogs/`, `database/`, `llm/`, or `markov/`. Keep tests for cogs with several test modules in a dedicated subdirectory, such as `tests/cogs/chatbot/`. Name cases `test_*` and mark async cases with `@pytest.mark.asyncio`. Reuse the temporary SQLite fixture in `tests/conftest.py` for database tests. Run `uv run pytest -q` for the suite or `uv run pytest -q tests/cogs/test_media_tracker.py` for a focused check. Some chat and LLM tests call Anthropic and require credentials and network access. The project has no configured coverage minimum.
 
+## Feature Development
+
+Start every new feature on its own branch from the latest `dev`. Fetch `origin` and update your local `dev` before creating the feature branch. Keep the feature on that branch until the user explicitly asks you to merge it back into `dev`.
+
 ## Commits and Pull Requests
 
 Recent commits use short, action-oriented subjects such as `fix markov tests to reflect new behaviour`. In PRs, describe the behavior change and how you verified it. Link an issue when one exists, note migration or configuration steps when relevant, and include a screenshot for visible Discord changes when it helps reviewers.
