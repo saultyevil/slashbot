@@ -7,6 +7,7 @@ from textwrap import shorten
 
 import disnake
 from disnake.ext import commands
+from watchdog.observers import Observer
 
 from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.bot.custom_cog import CustomCog
@@ -17,6 +18,7 @@ from slashbot.llm.models import LLMResponse
 from slashbot.messages import is_reply_to_slash_command_response, send_message_to_channel
 from slashbot.profiler import profile
 from slashbot.settings import get_settings
+from slashbot.watchers import PromptDirectoryWatcher
 
 from .channel import Channel, Channels
 from .chat import Chats
@@ -25,11 +27,11 @@ YOUTUBE_LINK_RE = re.compile(
     r"https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?[^\s<>]*v=|shorts/|live/)|youtu\.be/)[\w-]{11}[^\s<>]*",
     re.IGNORECASE,
 )
-_SLOP_PROMPT_PATH = Path("data/prompts/commands/slop.yaml")
-_RANDOM_RESPONSE_PROMPT_PATH = Path("data/prompts/commands/random-response.yaml")
-
-_PROMPTS_LIST = [load_prompt(path) for path in Path("data/prompts").glob("*.yaml") if not str(path).startswith("_")]
-AVAILABLE_PROMPTS = {prompt.name.capitalize(): prompt.path for prompt in _PROMPTS_LIST}
+_PROMPTS_DIR = Path("data/prompts")
+_SLOP_PROMPT_PATH = _PROMPTS_DIR / "commands/slop.yaml"
+_RANDOM_RESPONSE_PROMPT_PATH = _PROMPTS_DIR / "commands/random-response.yaml"
+_MAX_PROMPT_CHOICES = 25
+_MAX_PROMPT_NAME_LENGTH = 100
 
 
 class ChatBot(CustomCog):
@@ -50,8 +52,22 @@ class ChatBot(CustomCog):
         default_prompt = load_prompt(settings.default_chat_prompt)
         self.chats = Chats(settings.default_model, default_prompt.prompt)
         self.channels = Channels(settings.default_model)
+        self._available_prompts: dict[str, str] = {}
+        self._prompt_watch_task: asyncio.Task[None] | None = None
 
         self._lock = asyncio.Lock()
+
+    async def cog_load(self) -> None:
+        """Start the prompt watcher when the cog loads."""
+        await super().cog_load()
+        if not self._unloaded:
+            self._prompt_watch_task = asyncio.create_task(self._watch_prompt_catalog())
+
+    def cog_unload(self) -> None:
+        """Stop the prompt watcher when the cog unloads."""
+        super().cog_unload()
+        if self._prompt_watch_task is not None:
+            self._prompt_watch_task.cancel()
 
     # Listeners ----------------------------------------------------------------
 
@@ -126,6 +142,68 @@ class ChatBot(CustomCog):
             await self._maybe_send_random_response(message)
 
     # Methods
+
+    async def _watch_prompt_catalog(self) -> None:
+        """Load the presets initially and reload them after Watchdog events."""
+        changed = asyncio.Event()
+        observer = Observer()
+        observer.schedule(
+            PromptDirectoryWatcher(asyncio.get_running_loop(), changed.set),
+            path=str(_PROMPTS_DIR.absolute()),
+        )
+        startup = asyncio.create_task(asyncio.to_thread(observer.start))
+        try:
+            try:
+                await asyncio.shield(startup)
+            except OSError:
+                self.log_exception("Could not watch the chat prompts directory")
+                await self._refresh_prompt_catalog()
+                return
+
+            while True:
+                changed.clear()
+                await self._refresh_prompt_catalog()
+                await changed.wait()
+                # Coalesce the events emitted by a single editor save.
+                await asyncio.sleep(0.1)
+        finally:
+            # If the cog unloads during startup, wait for the thread before stopping it.
+            await asyncio.gather(startup, return_exceptions=True)
+            if observer.is_alive():
+                await asyncio.to_thread(observer.stop)
+                await asyncio.to_thread(observer.join)
+
+    async def _refresh_prompt_catalog(self) -> None:
+        """Read a fresh catalog off the event loop and publish it as a whole."""
+        try:
+            self._available_prompts = await asyncio.to_thread(self._load_available_prompts)
+        except OSError:
+            self.log_exception("Could not scan the chat prompts directory")
+
+    def _load_available_prompts(self) -> dict[str, str]:
+        """Load a complete catalog while skipping invalid presets.
+
+        Returns
+        -------
+        dict[str, str]
+            Prompt text keyed by the names shown in Discord.
+
+        """
+        prompts = {}
+        for path in sorted(_PROMPTS_DIR.glob("*.yaml")):
+            if not path.is_file():
+                continue
+            try:
+                prompt = load_prompt(path)
+            except Exception:  # noqa: BLE001, S112
+                # load_prompt logs malformed, unreadable, and missing files.
+                continue
+            name = prompt.name.capitalize()
+            if 0 < len(name) <= _MAX_PROMPT_NAME_LENGTH:
+                prompts[name] = prompt.prompt
+            else:
+                self.log_warning("Prompt name is outside Discord's length limit: %s", path)
+        return prompts
 
     async def _is_eligible_for_random_response(self, message: disnake.Message) -> bool:
         """Check whether an incoming message is eligible for a random reply.
@@ -502,10 +580,7 @@ class ChatBot(CustomCog):
     async def select_chat_prompt(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        prompt_name: str = commands.Param(
-            choices=sorted(AVAILABLE_PROMPTS.keys(), key=str.lower),
-            description="The name of the prompt to use",
-        ),
+        prompt_name: str = commands.Param(description="The name of the prompt to use"),
     ) -> None:
         """Set the system prompt from a pre-defined list of named prompts.
 
@@ -516,14 +591,14 @@ class ChatBot(CustomCog):
         inter : disnake.ApplicationCommandInteraction
             The slash command interaction.
         prompt_name : str
-            The key of the desired prompt in AVAILABLE_LLM_PROMPTS.
+            The name of the desired preset in the current catalog.
 
         """
-        try:
-            prompt = load_prompt(AVAILABLE_PROMPTS[prompt_name]).prompt  # type: ignore
-        except KeyError:
+        prompt = self._available_prompts.get(prompt_name)
+        if prompt is None:
             await inter.response.send_message(
-                "You probably meant to use /set_custom_chat_prompt instead of this command."
+                "That prompt is unavailable. Choose a current preset or use /set_custom_chat_prompt.",
+                ephemeral=True,
             )
             return
         chat = self.chats[inter.channel.id]
@@ -533,6 +608,27 @@ class ChatBot(CustomCog):
             f"Conversation history been reset and system prompt set to:\n> {shorten(prompt, 1500)}",
             ephemeral=True,
         )
+
+    @select_chat_prompt.autocomplete("prompt_name")
+    async def autocomplete_chat_prompt(self, _inter: disnake.ApplicationCommandInteraction, query: str) -> list[str]:
+        """Suggest prompt names from the current catalog.
+
+        Parameters
+        ----------
+        _inter : disnake.ApplicationCommandInteraction
+            The autocomplete interaction.
+        query : str
+            The text entered for the prompt name so far.
+
+        Returns
+        -------
+        list[str]
+            Matching prompt names, up to Discord's choice limit.
+
+        """
+        query = query.casefold()
+        matches = sorted((name for name in self._available_prompts if query in name.casefold()), key=str.casefold)
+        return matches[:_MAX_PROMPT_CHOICES]
 
     @slash_command_with_cooldown(name="set_chat_model", description="Set the LLM for chat, channel summaries, and slop")
     async def set_chat_model(
