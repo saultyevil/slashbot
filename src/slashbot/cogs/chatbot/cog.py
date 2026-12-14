@@ -504,8 +504,7 @@ class ChatBot(CustomCog):
             await inter.edit_original_response(content="Couldn't load the slop prompt. Try again later.")
             return
 
-        chat = self.chats[inter.channel.id]
-        llm = LLM(chat.model, system_prompt=system_prompt.prompt, allow_web_search=False)
+        llm = LLM("claude-haiku-5-5", system_prompt=system_prompt.prompt, allow_web_search=False)
         topic = topic.strip() if topic else None
         prompt = "Write a fresh slop message."
         if topic:
