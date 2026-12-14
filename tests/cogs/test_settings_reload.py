@@ -2,6 +2,8 @@
 
 import asyncio
 import re
+import sys
+from collections.abc import Callable
 from glob import escape
 from pathlib import Path
 from threading import Event
@@ -15,7 +17,11 @@ from watchdog.observers.polling import PollingObserver
 
 from slashbot import settings, watchers
 from slashbot.bot.custom_bot import CustomInteractionBot
+from slashbot.bot.custom_cog import CustomCog
 from slashbot.bot.custom_command import slash_command_with_cooldown
+from slashbot.cli import run
+from slashbot.cogs.markov.cog import Markov
+from slashbot.markov import MarkovGeneratorType, MarkovTextGenerator, save_chain, train_chain
 from slashbot.messages import send_message_to_channel
 from slashbot.settings import Settings, apply_settings, get_settings
 from slashbot.watchers import watch_settings
@@ -66,6 +72,160 @@ def _with_max_chars(toml: str, value: str) -> str:
     return re.sub(r"^max_chars\s*=.*$", f"max_chars = {value}", toml, flags=re.MULTILINE)
 
 
+@pytest.mark.parametrize(
+    ("configured", "flags", "expected"),
+    [
+        (None, (), (True, True)),
+        ((False, True), (), (False, False)),
+        ((True, True), (), (True, True)),
+        ((True, False), (), (True, False)),
+        ((False, True), ("--on-the-fly-markov",), (True, False)),
+        ((False, True), ("--on-the-fly-markov", "--enable-markov-cache"), (True, True)),
+    ],
+)
+def test_markov_startup_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    config_path: Path,
+    configured: tuple[bool, bool] | None,
+    flags: tuple[str, ...],
+    expected: tuple[bool, bool],
+) -> None:
+    """Check the Markov model and cache selected during CLI startup.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        The fixture used to isolate CLI arguments and bot startup.
+    config_path : Path
+        The isolated TOML file read at startup.
+    configured : tuple[bool, bool] | None
+        The explicit mode and cache settings, or None to exercise the default mode.
+    flags : tuple[str, ...]
+        The launch flags passed to Slashbot.
+    expected : tuple[bool, bool]
+        The expected on-the-fly mode and cache behaviour at startup.
+
+    """
+    if configured is None:
+        config_path.write_text(config_path.read_text().replace("on_the_fly = true\n", ""))
+    settings = get_settings().markov
+    if configured is not None:
+        settings.on_the_fly, settings.enable_pregen_sentences = configured
+    monkeypatch.setattr(sys, "argv", ["slashbot", *flags])
+    generator = Mock()
+    monkeypatch.setattr(run, "MarkovTextGenerator", generator)
+    startup_boundary = RuntimeError
+    bot = Mock(side_effect=startup_boundary)
+    monkeypatch.setattr(run, "CustomInteractionBot", bot)
+
+    cli = run.Slashbot()
+    with pytest.raises(startup_boundary):
+        cli.initialise_bot(cli.parse_args())
+
+    expected_mode, expected_cache = expected
+    expected_path = settings.current_chain_location if expected_mode else Path("data/markov/markov-sentences.json")
+    generator.assert_called_once_with(
+        expected_path, compile_chain=settings.compile_chain, retain_uncompiled_chain=False
+    )
+    assert bot.call_args.kwargs["enable_markov_cache"] is expected_cache
+    assert (bot.call_args.kwargs["load_markov"] is None) == ("--on-the-fly-markov" in flags)
+
+
+@pytest.mark.asyncio
+async def test_reload_switches_markov_model_and_keeps_it_on_failure(config_path: Path) -> None:
+    """Switch both ways and keep serving replies when a chain fails to load.
+
+    Parameters
+    ----------
+    config_path : Path
+        The isolated TOML configuration used by the settings watcher.
+
+    """
+    chain_config = config_path.read_text()
+    bank_config = chain_config.replace("on_the_fly = true", "on_the_fly = false")
+    config_path.write_text(bank_config)
+    chain_path = config_path.with_suffix(".pickle")
+    bank_path = config_path.with_suffix(".json")
+    bank_path.write_text('{"?random": ["bank reply"]}')
+
+    def load_markov(mode: MarkovGeneratorType) -> tuple[MarkovTextGenerator, bool]:
+        """Load the requested test model.
+
+        Parameters
+        ----------
+        mode : MarkovGeneratorType
+            The generation mode to load.
+
+        Returns
+        -------
+        tuple[MarkovTextGenerator, bool]
+            The test model and whether to cache its replies.
+
+        """
+        on_the_fly = mode == MarkovGeneratorType.ON_THE_FLY
+        return MarkovTextGenerator(chain_path if on_the_fly else bank_path), on_the_fly
+
+    get_settings().files.database = config_path.with_suffix(".db")
+    bot = CustomInteractionBot(markov_generator=MarkovTextGenerator(bank_path), load_markov=load_markov)
+    cog = Markov(bot)
+    cached_cog = CustomCog(bot)
+    cached_cog.markov_seed_words = ["chain"]
+    # Register the cache consumer without starting its Discord lifecycle.
+    bot._CommonBotBase__cogs["cache test"] = cached_cog  # noqa: SLF001
+    logger = Mock()
+    reload_settings = watchers._reload_settings  # noqa: SLF001
+    prepare_switch = bot._prepare_markov_switch  # noqa: SLF001
+    try:
+        config_path.write_text(chain_config)
+        await reload_settings(config_path, logger, asyncio.Event(), prepare_markov_switch=prepare_switch)
+        logger.log_exception.assert_called_once()
+        assert not get_settings().markov.on_the_fly
+        assert cog.generate_sentences() == ["bank reply"]
+
+        chain = train_chain(["chain reply from the test", "chain reply from the corpus"])
+        assert chain is not None
+        save_chain(chain, chain_path)
+
+        newer_save = asyncio.Event()
+
+        async def supersede_switch(mode: MarkovGeneratorType) -> Callable[[], None]:
+            """Signal a newer save immediately after a model is prepared.
+
+            Parameters
+            ----------
+            mode : MarkovGeneratorType
+                The generation mode to prepare.
+
+            Returns
+            -------
+            Callable[[], None]
+                The callback for activating the superseded model.
+
+            """
+            activate = await prepare_switch(mode)
+            newer_save.set()
+            return activate
+
+        await reload_settings(config_path, logger, newer_save, prepare_markov_switch=supersede_switch)
+        assert cog.generate_sentences() == ["bank reply"]
+
+        await reload_settings(config_path, logger, asyncio.Event(), prepare_markov_switch=prepare_switch)
+        assert get_settings().markov.on_the_fly
+        assert bot.use_markov_cache
+        assert cog.generate_sentences()[0].startswith("chain reply")
+        await cached_cog._populate_markov_cache()  # noqa: SLF001
+        assert cached_cog._markov_sentences["chain"]  # noqa: SLF001
+
+        config_path.write_text(bank_config)
+        await reload_settings(config_path, logger, asyncio.Event(), prepare_markov_switch=prepare_switch)
+        assert not get_settings().markov.on_the_fly
+        assert not bot.use_markov_cache
+        assert cog.generate_sentences() == ["bank reply"]
+        assert not cached_cog._markov_sentences  # noqa: SLF001
+    finally:
+        await bot.close()
+
+
 @pytest.mark.asyncio
 async def test_reload_updates_live_consumers_and_retains_startup_fields(config_path: Path) -> None:
     """Apply a mixed edit while keeping the original snapshot readable."""
@@ -84,10 +244,21 @@ async def test_reload_updates_live_consumers_and_retains_startup_fields(config_p
     candidate.cogs.reminders.check_period = active.cogs.reminders.check_period + 1
     candidate.files.database = config_path.with_suffix(".db")
     candidate.keys.claude = "replacement-test-key"
+    candidate.markov.on_the_fly = not active.markov.on_the_fly
+    candidate.markov.enable_pregen_sentences = not active.markov.enable_pregen_sentences
+    candidate.markov.compile_chain = not active.markov.compile_chain
     applied, restart_required = apply_settings(candidate)
 
     assert applied
-    assert set(restart_required) == {"cogs.chatbot.enabled", "cogs.reminders.check_period", "files.database", "keys"}
+    assert set(restart_required) == {
+        "cogs.chatbot.enabled",
+        "cogs.reminders.check_period",
+        "files.database",
+        "keys",
+        "markov.compile_chain",
+        "markov.enable_pregen_sentences",
+        "markov.on_the_fly",
+    }
     interaction.channel.send.reset_mock()
     await send_message_to_channel(message, interaction, dont_tag_user=True)
     assert interaction.channel.send.await_args_list == [call(" four "), call("five")]
@@ -98,6 +269,9 @@ async def test_reload_updates_live_consumers_and_retains_startup_fields(config_p
     assert updated.cogs.reminders == active.cogs.reminders
     assert updated.files.database == active.files.database
     assert updated.keys == active.keys
+    assert updated.markov.on_the_fly == active.markov.on_the_fly
+    assert updated.markov.enable_pregen_sentences == active.markov.enable_pregen_sentences
+    assert updated.markov.compile_chain == active.markov.compile_chain
     assert apply_settings(candidate) == (False, restart_required)
     assert get_settings() is updated
 
@@ -248,8 +422,9 @@ async def test_bot_start_owns_watcher_lifecycle(config_path: Path, monkeypatch: 
     started = asyncio.Event()
     stopped = asyncio.Event()
 
-    async def watch(path: Path) -> None:
+    async def watch(path: Path, *, prepare_markov_switch: object = None) -> None:
         assert path == config_path
+        assert prepare_markov_switch is None
         started.set()
         try:
             await asyncio.Future()

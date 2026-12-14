@@ -3,7 +3,7 @@
 import asyncio
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from glob import escape
 from pathlib import Path
 
@@ -12,7 +12,8 @@ from watchdog.events import FileSystemEvent, FileSystemEventHandler, PatternMatc
 from watchdog.observers import Observer
 
 from slashbot.logger import Logger
-from slashbot.settings import Settings, apply_settings
+from slashbot.markov import MarkovGeneratorType
+from slashbot.settings import Settings, apply_settings, get_settings
 
 _SETTINGS_DEBOUNCE_SECONDS = 0.2
 
@@ -97,7 +98,11 @@ class PromptDirectoryWatcher(FileChangeWatcher):
         super().__init__(loop, on_change, pattern="*.yaml")
 
 
-async def watch_settings(path: Path) -> None:
+async def watch_settings(
+    path: Path,
+    *,
+    prepare_markov_switch: Callable[[MarkovGeneratorType], Awaitable[Callable[[], None]]] | None = None,
+) -> None:
     """Watch the startup configuration file until the bot stops.
 
     Group filesystem events from the same save before reloading. Keep the
@@ -107,6 +112,8 @@ async def watch_settings(path: Path) -> None:
     ----------
     path : Path
         The absolute configuration path selected at startup.
+    prepare_markov_switch : Callable[[MarkovGeneratorType], Awaitable[Callable[[], None]]] | None
+        Prepare the requested Markov model and return a callback that activates it.
 
     """
     logger = Logger()
@@ -137,7 +144,7 @@ async def watch_settings(path: Path) -> None:
                     await asyncio.wait_for(changed.wait(), timeout=_SETTINGS_DEBOUNCE_SECONDS)
                 except TimeoutError:
                     break
-            await _reload_settings(path, logger, changed)
+            await _reload_settings(path, logger, changed, prepare_markov_switch=prepare_markov_switch)
     finally:
         # A cancelled await cannot interrupt Observer.start() in its thread.
         await asyncio.gather(startup, return_exceptions=True)
@@ -146,7 +153,13 @@ async def watch_settings(path: Path) -> None:
             await asyncio.to_thread(observer.join)
 
 
-async def _reload_settings(path: Path, logger: Logger, changed: asyncio.Event) -> None:
+async def _reload_settings(
+    path: Path,
+    logger: Logger,
+    changed: asyncio.Event,
+    *,
+    prepare_markov_switch: Callable[[MarkovGeneratorType], Awaitable[Callable[[], None]]] | None = None,
+) -> None:
     """Read and apply a configuration update.
 
     Retain the active settings if the read fails or a newer save is pending.
@@ -159,6 +172,8 @@ async def _reload_settings(path: Path, logger: Logger, changed: asyncio.Event) -
         The bot logger used to report reload outcomes and settings that require a restart.
     changed : asyncio.Event
         The event set by the file watcher when another change arrives during the read.
+    prepare_markov_switch : Callable[[MarkovGeneratorType], Awaitable[Callable[[], None]]] | None
+        Prepare the requested Markov model and return a callback that activates it.
 
     """
     try:
@@ -170,10 +185,46 @@ async def _reload_settings(path: Path, logger: Logger, changed: asyncio.Event) -
     except OSError:
         logger.log_warning("Could not reload bot configuration at %s: file could not be read", path)
     else:
-        if changed.is_set():
+        await _publish_settings_update(candidate, logger, changed, prepare_markov_switch=prepare_markov_switch)
+
+
+async def _publish_settings_update(
+    candidate: Settings,
+    logger: Logger,
+    changed: asyncio.Event,
+    *,
+    prepare_markov_switch: Callable[[MarkovGeneratorType], Awaitable[Callable[[], None]]] | None,
+) -> None:
+    """Publish settings after the requested model is ready and the save is still current.
+
+    Parameters
+    ----------
+    candidate : Settings
+        The validated settings read from disk.
+    logger : Logger
+        The logger for reload outcomes.
+    changed : asyncio.Event
+        The event set when a newer save arrives.
+    prepare_markov_switch : Callable[[MarkovGeneratorType], Awaitable[Callable[[], None]]] | None
+        Load a replacement Markov model and return its activation callback.
+
+    """
+    if changed.is_set():
+        return
+    activate_markov = None
+    if prepare_markov_switch is not None and candidate.markov.on_the_fly != get_settings().markov.on_the_fly:
+        mode = MarkovGeneratorType.ON_THE_FLY if candidate.markov.on_the_fly else MarkovGeneratorType.PREGEN
+        try:
+            activate_markov = await prepare_markov_switch(mode)
+        except Exception:  # noqa: BLE001 - A failed model load must leave the running bot and its settings intact.
+            logger.log_exception("Could not switch Markov generation mode while reloading %s", candidate.config_file)
             return
-        applied, restart_required = apply_settings(candidate)
-        if applied:
-            logger.log_info("Reloaded bot configuration from %s", path)
-        if restart_required:
-            logger.log_warning("Restart required to apply settings: %s", ", ".join(restart_required))
+    if changed.is_set():
+        return
+    applied, restart_required = apply_settings(candidate, allow_markov_switch=activate_markov is not None)
+    if activate_markov is not None:
+        activate_markov()
+    if applied:
+        logger.log_info("Reloaded bot configuration from %s", candidate.config_file)
+    if restart_required:
+        logger.log_warning("Restart required to apply settings: %s", ", ".join(restart_required))

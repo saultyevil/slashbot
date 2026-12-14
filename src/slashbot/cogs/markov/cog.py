@@ -38,12 +38,23 @@ class Markov(CustomCog):
         """
         super().__init__(bot)
         self.markov_training_sample = {}
-        self.markov_generator = bot.markov_generator
         settings = get_settings().cogs.markov
         local_timezone = datetime.datetime.now(datetime.UTC).astimezone().tzinfo
         self.markov_chain_update_loop.change_interval(
             time=datetime.time(settings.update_hour, settings.update_minute, tzinfo=local_timezone),
         )
+
+    @property
+    def markov_generator(self) -> MarkovTextGenerator | None:
+        """Return the bot's active generator.
+
+        Returns
+        -------
+        MarkovTextGenerator | None
+            The model currently used by the bot, if available.
+
+        """
+        return self.bot.markov_generator
 
     def generate_sentences(self, seed_word: str | None = None, amount: int = 1) -> list[str]:
         """Generate sentences from the Markov chain.
@@ -61,9 +72,10 @@ class Markov(CustomCog):
             The generated sentences, or an empty list if no chain is loaded.
 
         """
-        if self.markov_generator is None:
+        generator = self.markov_generator
+        if generator is None:
             return []
-        return self.markov_generator.generate_response(amount, seed_word)
+        return generator.generate_response(amount, seed_word)
 
     # Listeners ---------------------------------------------------------------
 
@@ -193,8 +205,9 @@ class Markov(CustomCog):
 
     @tasks.loop()
     async def markov_chain_update_loop(self) -> None:
-        """Update the regular chain and rebuild the grouped chain daily."""
-        if not get_settings().markov.enable_markov_training or not can_train(self.markov_generator):
+        """Update the selected regular chain and rebuild its grouped chain daily."""
+        generator = self.markov_generator
+        if not get_settings().markov.enable_markov_training or not can_train(generator):
             return
 
         archive = cast("MessageArchive | None", self.bot.get_cog("MessageArchive"))
@@ -203,10 +216,10 @@ class Markov(CustomCog):
         self.log_info("Updating Markov chain with %d training samples", len(sentences))
         try:
             if archive is None:
-                updated = await asyncio.to_thread(self.markov_generator.update_chain, sentences)
+                updated = await asyncio.to_thread(generator.update_chain, sentences)
             else:
                 messages = await archive.store.messages()
-                updated = await asyncio.to_thread(self.markov_generator.rebuild_chain, messages)
+                updated = await asyncio.to_thread(generator.rebuild_chain, messages)
         except Exception:
             self.log_exception("Failed to update the Markov chain")
         else:
@@ -216,10 +229,10 @@ class Markov(CustomCog):
                         self.markov_training_sample.pop(message_id)
             self.log_info("Markov chain update complete with %d sentences", updated)
 
-        if archive is not None:
+        if archive is not None and self.markov_generator is generator:
             try:
                 grouped = await archive.store.grouped_messages()
-                count = await asyncio.to_thread(self.markov_generator.rebuild_grouped_chain, grouped)
+                count = await asyncio.to_thread(generator.rebuild_grouped_chain, grouped)
             except Exception:  # noqa: BLE001
                 self.log_exception("Failed to rebuild the grouped Markov chain")
             else:

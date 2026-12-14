@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.logger import setup_logging
-from slashbot.markov import MarkovTextGenerator
+from slashbot.markov import MarkovGeneratorType, MarkovTextGenerator
 from slashbot.settings import get_settings
 
 LAUNCH_TIME = time.time()
@@ -137,6 +137,8 @@ class Slashbot:
     def initialise_bot(self, args: argparse.Namespace) -> CustomInteractionBot:
         """Initialise the bot instance.
 
+        Choose the Markov generation mode from configuration and launch flags.
+
         Parameters
         ----------
         args : argparse.Namespace
@@ -154,15 +156,41 @@ class Slashbot:
         intents.members = True
 
         settings = get_settings()
-        markov_generator = MarkovTextGenerator(
-            settings.markov.current_chain_location
-            if args.on_the_fly_markov
-            else Path("data/markov/markov-sentences.json")
-        )
+        on_the_fly_markov = settings.markov.on_the_fly or args.on_the_fly_markov
+
+        def load_markov(mode: MarkovGeneratorType) -> tuple[MarkovTextGenerator, bool]:
+            """Load the selected model using the startup configuration.
+
+            Parameters
+            ----------
+            mode : MarkovGeneratorType
+                The generation mode to load.
+
+            Returns
+            -------
+            tuple[MarkovTextGenerator, bool]
+                The generator and whether to cache its seeded replies.
+
+            """
+            on_the_fly = mode == MarkovGeneratorType.ON_THE_FLY
+            generator = MarkovTextGenerator(
+                settings.markov.current_chain_location if on_the_fly else Path("data/markov/markov-sentences.json"),
+                compile_chain=settings.markov.compile_chain,
+                retain_uncompiled_chain=False,
+            )
+            cache_requested = args.enable_markov_cache or (
+                settings.markov.enable_pregen_sentences
+                and (settings.markov.on_the_fly or (on_the_fly and not args.on_the_fly_markov))
+            )
+            return generator, cache_requested
+
+        mode = MarkovGeneratorType.ON_THE_FLY if on_the_fly_markov else MarkovGeneratorType.PREGEN
+        markov_generator, enable_markov_cache = load_markov(mode)
 
         bot = CustomInteractionBot(
-            enable_markov_cache=args.enable_markov_cache,
+            enable_markov_cache=enable_markov_cache,
             markov_generator=markov_generator,
+            load_markov=None if args.on_the_fly_markov else load_markov,
             intents=intents,
             reload=bool(args.debug),
             settings_path=Path(settings.config_file),
@@ -174,8 +202,8 @@ class Slashbot:
         bot.log_info(
             "Initializing bot: debug=%s on_the_fly_markov=%s markov_cache=%s",
             args.debug,
-            args.on_the_fly_markov,
-            args.enable_markov_cache,
+            on_the_fly_markov,
+            bot.use_markov_cache,
         )
         bot.log_info("Config file: %s", settings.config_file)
 

@@ -3,22 +3,24 @@
 import asyncio
 from collections import deque
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import disnake
 from disnake.ext import tasks
 from disnake.ext.commands import Cog
 
-from slashbot.bot.custom_bot import CustomInteractionBot
 from slashbot.database import UserSQL
 from slashbot.logger import Logger
 from slashbot.settings import get_settings
+
+if TYPE_CHECKING:
+    from slashbot.bot.custom_bot import CustomInteractionBot
 
 
 class CustomCog(Cog, Logger):
     """A custom cog class which modifies cooldown behaviour."""
 
-    def __init__(self, bot: CustomInteractionBot, **kwargs: Any) -> None:
+    def __init__(self, bot: "CustomInteractionBot", **kwargs: Any) -> None:
         """Intialise the cog.
 
         Parameters
@@ -144,14 +146,25 @@ class CustomCog(Cog, Logger):
 
     def _generate_markov_sentences(self, seed_word: str | None, amount: int) -> list[str]:
         """Generate sentences using the bot's Markov generator."""
-        if self.bot.markov_generator is None:
+        generator = self.bot.markov_generator
+        if generator is None:
             return ["Markov generation is not available."] * amount
-        return self.bot.markov_generator.generate_response(amount, seed_word)
+        return generator.generate_response(amount, seed_word)
+
+    def reset_markov_cache(self) -> None:
+        """Discard cached replies when the active Markov model changes."""
+        if self._markov_refill_task is not None:
+            self._markov_refill_task.cancel()
+            self._markov_refill_task = None
+        self._markov_sentences = {seed: deque() for seed in self.markov_seed_words} if self.bot.use_markov_cache else {}
 
     async def _populate_markov_cache(self) -> None:
         """Top up the cache for every seed word, generating off the event loop."""
+        caches = self._markov_sentences
         for seed_word in self.markov_seed_words:
-            cache = self._markov_sentences.setdefault(seed_word, deque())
+            if caches is not self._markov_sentences:
+                return
+            cache = caches.setdefault(seed_word, deque())
             missing = get_settings().markov.num_pregen_sentences - len(cache)
             if missing > 0:
                 cache.extend(await asyncio.to_thread(self._generate_markov_sentences, seed_word, missing))

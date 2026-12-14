@@ -93,8 +93,19 @@ def test_train_chain_state_size() -> None:
 
 
 def test_save_and_load_chain(chain_file: Path) -> None:
+    """Load and use the saved chain without compiling by default.
+
+    Parameters
+    ----------
+    chain_file : Path
+        The file containing the original chain.
+
+    """
     gen = MarkovTextGenerator(chain_file)
     assert gen.type == MarkovGeneratorType.ON_THE_FLY
+    model = gen._model  # noqa: SLF001
+    assert isinstance(model, OnTheFly)
+    assert not model._model.chain.compiled  # noqa: SLF001
     assert len(gen.generate_response(3)) == 3
 
 
@@ -142,10 +153,34 @@ def test_update_nothing_to_learn(chain_file: Path) -> None:
     assert not chain_file.with_name("chain.pickle.bak").exists()
 
 
-def test_generator_update_chain(chain_file: Path) -> None:
-    gen = MarkovTextGenerator(chain_file)
+@pytest.mark.parametrize("retain_uncompiled_chain", [True, False])
+@pytest.mark.parametrize("compile_chain", [True, False])
+def test_generator_update_chain(chain_file: Path, *, retain_uncompiled_chain: bool, compile_chain: bool) -> None:
+    """Keep the chosen compilation mode through training and rebuilding.
+
+    Parameters
+    ----------
+    chain_file : Path
+        The file containing the original chain.
+    retain_uncompiled_chain : bool
+        Whether the generator keeps an uncompiled copy when compiling.
+    compile_chain : bool
+        Whether the generator compiles the chain.
+
+    """
+    gen = MarkovTextGenerator(chain_file, compile_chain=compile_chain, retain_uncompiled_chain=retain_uncompiled_chain)
+    model = gen._model  # noqa: SLF001
+    assert isinstance(model, OnTheFly)
+    keeps_copy = compile_chain and retain_uncompiled_chain
+    assert model._model.chain.compiled == compile_chain  # noqa: SLF001
+    assert (model._uncompiled_chain is not None) == keeps_copy  # noqa: SLF001
     assert gen.update_chain(["zebras eat grass daily", "zebras drink water daily"]) == 2
-    assert gen.generate_response(1, "zebras")
+    assert "zebras" in gen.generate_response(1, "zebras")[0]
+    assert "cat" in gen.generate_response(1, "cat")[0]
+    assert model._model.chain.compiled == compile_chain  # noqa: SLF001
+    assert (model._uncompiled_chain is not None) == keeps_copy  # noqa: SLF001
+    assert gen.rebuild_chain(CORPUS) == len(CORPUS)
+    assert model._model.chain.compiled == compile_chain  # noqa: SLF001
 
 
 def test_generator_update_chain_pregen_raises(markov_model: MarkovTextGenerator) -> None:

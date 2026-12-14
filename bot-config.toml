@@ -91,6 +91,8 @@ log_location = "logs/slashbot.log"
 enable_profiling = false
 
 [markov]
+on_the_fly = true
+compile_chain = false
 enable_markov_training = false
 enable_pregen_sentences = true
 num_pregen_sentences = 5

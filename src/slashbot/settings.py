@@ -452,6 +452,10 @@ class MarkovSettings(BaseModel):
         Minimum number of sentences allowed before pre-generating more.
     current_chain_location : Path
         Path to the current Markov chain file.
+    on_the_fly : bool
+        Whether to generate replies from the chain at startup. Defaults to True.
+    compile_chain : bool
+        Whether to compile on-the-fly chains for generation. Defaults to False.
 
     """
 
@@ -460,6 +464,8 @@ class MarkovSettings(BaseModel):
     num_pregen_sentences: int
     pregenerate_limit: int
     current_chain_location: Path = Path("data/markov/chain-2.pickle")
+    on_the_fly: bool = True
+    compile_chain: bool = False
 
 
 class KeyStore(BaseModel):
@@ -593,13 +599,15 @@ def get_settings() -> Settings:
         return _active_settings
 
 
-def apply_settings(candidate: Settings) -> tuple[bool, list[str]]:
+def apply_settings(candidate: Settings, *, allow_markov_switch: bool = False) -> tuple[bool, list[str]]:
     """Publish runtime changes while retaining settings that require a restart.
 
     Parameters
     ----------
     candidate : Settings
         A validated snapshot of the settings read from disk.
+    allow_markov_switch : bool
+        Publish a new Markov mode when the bot has prepared its replacement model.
 
     Returns
     -------
@@ -661,7 +669,15 @@ def apply_settings(candidate: Settings) -> tuple[bool, list[str]]:
                 "logging": keep_startup_values(
                     active.logging, candidate.logging, "logging", "logger_name", "log_location", "debug_log_location"
                 ),
-                "markov": keep_startup_values(active.markov, candidate.markov, "markov", "current_chain_location"),
+                "markov": keep_startup_values(
+                    active.markov,
+                    candidate.markov,
+                    "markov",
+                    "current_chain_location",
+                    "enable_pregen_sentences",
+                    "compile_chain",
+                    *(() if allow_markov_switch else ("on_the_fly",)),
+                ),
             }
         )
         updated = keep_startup_values(active, updated, "", "keys")

@@ -7,6 +7,7 @@ from typing import Any
 
 from disnake.ext.commands import InteractionBot
 
+from slashbot.bot.custom_cog import CustomCog
 from slashbot.database import DatabaseSQL, DeclarativeBase
 from slashbot.logger import Logger
 from slashbot.markov import MarkovGeneratorType, MarkovTextGenerator
@@ -25,6 +26,7 @@ class CustomInteractionBot(InteractionBot, Logger):
         *,
         enable_markov_cache: bool = False,
         markov_generator: MarkovTextGenerator | None = None,
+        load_markov: Callable[[MarkovGeneratorType], tuple[MarkovTextGenerator, bool]] | None = None,
         settings_path: Path | None = None,
         **kwargs: Any,
     ) -> None:
@@ -36,6 +38,8 @@ class CustomInteractionBot(InteractionBot, Logger):
             Whether to enable automatic Markov sentence generation.
         markov_generator : MarkovTextGenerator | None, optional
             The Markov generator shared by all cogs.
+        load_markov : Callable[[MarkovGeneratorType], tuple[MarkovTextGenerator, bool]] | None
+            Load a replacement Markov generator and its cache setting on configuration changes.
         settings_path : Path | None, optional
             The startup configuration file to watch for changes. ``None`` disables watching.
         **kwargs : Any
@@ -47,6 +51,7 @@ class CustomInteractionBot(InteractionBot, Logger):
         self.cleanup_functions = []
         self.times_connected = 0
         self._settings_path = settings_path
+        self._load_markov = load_markov
         self.db = DatabaseSQL(get_settings().files.database, DeclarativeBase)
         self.markov_generator = markov_generator
         self.use_markov_cache = bool(
@@ -74,7 +79,14 @@ class CustomInteractionBot(InteractionBot, Logger):
             Whether Disnake should bypass its gateway session start limit check.
 
         """
-        watcher = asyncio.create_task(watch_settings(self._settings_path)) if self._settings_path is not None else None
+        watcher = None
+        if self._settings_path is not None:
+            watcher = asyncio.create_task(
+                watch_settings(
+                    self._settings_path,
+                    prepare_markov_switch=self._prepare_markov_switch if self._load_markov is not None else None,
+                )
+            )
         try:
             await super().start(token, reconnect=reconnect, ignore_session_start_limit=ignore_session_start_limit)
         finally:
@@ -83,6 +95,35 @@ class CustomInteractionBot(InteractionBot, Logger):
                 if not watcher.cancelling():
                     watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
+
+    async def _prepare_markov_switch(self, mode: MarkovGeneratorType) -> Callable[[], None]:
+        """Load a new Markov model off the event loop.
+
+        Parameters
+        ----------
+        mode : MarkovGeneratorType
+            The generation mode to load.
+
+        Returns
+        -------
+        Callable[[], None]
+            Callback to activate the loaded model and reset the seed caches.
+
+        """
+        loader = self._load_markov
+        assert loader is not None
+        generator, enable_cache = await asyncio.to_thread(loader, mode)
+
+        def activate() -> None:
+            """Publish the loaded Markov model and invalidate old seed caches."""
+            self.markov_generator = generator
+            self.use_markov_cache = enable_cache and generator.type == MarkovGeneratorType.ON_THE_FLY
+            for cog in self.cogs.values():
+                if isinstance(cog, CustomCog):
+                    cog.reset_markov_cache()
+            self.log_info("Switched Markov generation to %s", generator.type)
+
+        return activate
 
     def add_function_to_cleanup(self, message: str | None, function: Callable, args: Iterable[Any]) -> None:
         """Add a function to the cleanup list.

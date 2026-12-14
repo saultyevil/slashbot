@@ -6,11 +6,18 @@ values here and there.
 ## Deployment
 
 Slashbot runs in Docker on Python 3.15.3. On a Raspberry Pi 4, use a 64-bit operating system for the ARM64 image.
-Once you have configured the required API keys in `.env`, build and launch Slashbot:
+Slashbot generates Markov replies on the fly by default. Put the saved chain at `data/markov/chain-2.pickle`, or
+set `current_chain_location` under `[markov]` in `bot-config.toml` to its location. Once you have configured the
+required API keys in `.env`, build and launch Slashbot:
 
 ```bash
 docker compose up --build
 ```
+
+Set `on_the_fly = false` under `[markov]` to use the pre-generated bank. You can switch modes by saving this setting
+while Slashbot is running.
+Slashbot keeps using the current model while it loads the replacement, and keeps it if loading fails. A process
+launched with `--on-the-fly-markov` or Docker's `MARKOV_ON_THE_FLY=true` stays in on-the-fly mode until restart.
 
 ## Configuration reload
 
@@ -31,12 +38,18 @@ keeps the last working configuration until a valid save.
 - `files.scheduled_posts` selects the scheduled-post file.
 - `logging.logger_name`, `logging.log_location`, and `logging.debug_log_location` configure the logger and log files.
 - `markov.current_chain_location` selects the Markov chain file.
+- `markov.enable_pregen_sentences` enables the seed-word reply cache when on-the-fly mode is selected in TOML.
+- `markov.compile_chain` controls whether Slashbot compiles the on-the-fly chain at startup.
 - `cogs.markov.update_hour` and `cogs.markov.update_minute` set the Markov training schedule.
 - `cogs.reminders.check_period` and `cogs.media_tracker.update_interval` set the background check intervals.
 - `cogs.chatbot.default_model` and `cogs.chatbot.default_chat_prompt` set the chatbot defaults.
 - `cogs.spelling.servers` and `cogs.spelling.custom_dictionary` configure spelling checks.
 
 When a save includes both kinds of settings, Slashbot applies the live changes and logs which settings require a restart.
+
+On-the-fly Markov generation uses the uncompiled chain by default to save memory. Set `compile_chain = true`
+under `[markov]` and restart Slashbot to opt in. In compiled mode, incremental training reads the saved
+uncompiled chain from disk when needed.
 
 ## Development
 

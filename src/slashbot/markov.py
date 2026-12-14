@@ -162,7 +162,15 @@ class Pregen(Logger):
 class OnTheFly(Logger):
     """On-the-fly markov sentence generation."""
 
-    def __init__(self, markov_data: Path, *, state_size: int = 2, attempts: int = 5) -> None:
+    def __init__(
+        self,
+        markov_data: Path,
+        *,
+        state_size: int = 2,
+        attempts: int = 5,
+        compile_chain: bool = False,
+        retain_uncompiled_chain: bool = True,
+    ) -> None:
         """Initialise the class.
 
         Parameters
@@ -179,6 +187,11 @@ class OnTheFly(Logger):
         attempts : int
             The number of attempts to try and generate a sentence containing
             the seed word.
+        compile_chain : bool
+            Compile the chain for generation. Defaults to False.
+        retain_uncompiled_chain : bool
+            Keep a training copy in memory when compiling. Otherwise, incremental
+            updates to a compiled model read the saved chain when needed.
 
         """
         super().__init__()
@@ -193,40 +206,55 @@ class OnTheFly(Logger):
         self._markov_data = markov_data
         self._state_size = state_size
         self._attempts = attempts
+        self._compile_chain = compile_chain
+        self._retain_uncompiled_chain = retain_uncompiled_chain
+        self._uncompiled_chain: markovify.Chain | None = None
 
         self._model = markovify.Text(
             "This is an empty model. You need at least two sentences, I think.",
             state_size=self._state_size,
         )
 
-        with markov_data.open("rb") as file_in:
-            self._model.chain = pickle.load(file_in)  # noqa: S301
+        self.replace_chain(self._read_chain())
 
-        self._uncompiled_chain = copy.deepcopy(self._model.chain)
-        self._model = self._model.compile()
+    def _read_chain(self) -> markovify.Chain:
+        """Read the saved model from disk.
 
-    def replace_chain(self, chain: markovify.Chain, *, compile_chain: bool = True) -> None:
+        Returns
+        -------
+        markovify.Chain
+            The saved chain.
+
+        """
+        with self._markov_data.open("rb") as file_in:
+            return pickle.load(file_in)  # noqa: S301
+
+    def replace_chain(self, chain: markovify.Chain, *, compile_chain: bool | None = None) -> None:
         """Replace the chain of the model in-place.
 
         Parameters
         ----------
         chain : markovify.Chain
             The new chain to use for sentence generation.
-        compile_chain : bool
-            Wheter to compile the chain for improved generation speeds. Default
-            is True.
+        compile_chain : bool | None
+            Override the generator's compilation setting for this replacement.
+            None uses the generator setting.
 
         """
         self._model.chain = chain
-        if compile_chain:
-            self._uncompiled_chain = copy.deepcopy(self._model.chain)
+        self._uncompiled_chain = None
+        should_compile = self._compile_chain if compile_chain is None else compile_chain
+        if should_compile and not chain.compiled:
+            if self._retain_uncompiled_chain:
+                self._uncompiled_chain = copy.deepcopy(chain)
             self._model = self._model.compile()
 
     def update(self, new_sentences: list[str]) -> int:
         """Update the chain with new sentences and save it to disk.
 
         The existing chain is combined with a chain trained on the new
-        sentences, and the model's chain is replaced in-place.
+        sentences, and the model's chain is replaced in-place. Read the saved
+        chain when the active chain is compiled and there is no training copy.
 
         Parameters
         ----------
@@ -247,7 +275,11 @@ class OnTheFly(Logger):
             return 0
 
         shutil.copy2(self._markov_data, self._markov_data.with_name(self._markov_data.name + ".bak"))
-        combined = markovify.combine([self._uncompiled_chain, new_chain])
+        current_chain = self._model.chain
+        if current_chain.compiled:
+            current_chain = self._uncompiled_chain or self._read_chain()
+        combined = markovify.combine([current_chain, new_chain])
+        del current_chain
         save_chain(combined, self._markov_data)
         self.replace_chain(combined)
         self.log_info("Markov chain %s updated with %d new sentences", self._markov_data, len(usable))
@@ -322,13 +354,24 @@ class MarkovTextGenerator(Logger):
     responses.
     """
 
-    def __init__(self, markov_data: Path, **kwargs: dict[Any, Any]) -> None:
-        """Initisliation method.
+    def __init__(
+        self,
+        markov_data: Path,
+        *,
+        compile_chain: bool = False,
+        retain_uncompiled_chain: bool = True,
+        **kwargs: dict[Any, Any],
+    ) -> None:
+        """Initialise the generator with the selected Markov data.
 
         Parameters
         ----------
         markov_data : Path
             A file path to a file containing markov chain data to load.
+        compile_chain : bool
+            Compile the on-the-fly chain for generation. Defaults to False.
+        retain_uncompiled_chain : bool
+            Keep a training copy in memory when compiling an on-the-fly chain.
         kwargs : dict[Any, Any]
             Additional keyword arguments to pass.
 
@@ -340,7 +383,9 @@ class MarkovTextGenerator(Logger):
             raise TypeError(exc_msg)
 
         self.type = MarkovGeneratorType.UNKNOWN
-        self._model = self._load_markov_data(markov_data)
+        self._model = self._load_markov_data(
+            markov_data, compile_chain=compile_chain, retain_uncompiled_chain=retain_uncompiled_chain
+        )
         self.log_info("MarkovTextGenerator type %s loaded using %s", self.type, markov_data.resolve())
 
     # Private API --------------------------------------------------------------
@@ -348,15 +393,31 @@ class MarkovTextGenerator(Logger):
     def _load_markov_bank(self, markov_data: Path) -> Pregen:
         return Pregen(markov_data)
 
-    def _load_markov_chain(self, markov_data: Path) -> OnTheFly:
-        return OnTheFly(markov_data)
+    def _load_markov_data(
+        self, markov_data: Path, *, compile_chain: bool, retain_uncompiled_chain: bool
+    ) -> Pregen | OnTheFly:
+        """Load a model based on the file extension.
 
-    def _load_markov_data(self, markov_data: Path) -> Pregen | OnTheFly:
+        Parameters
+        ----------
+        markov_data : Path
+            The file containing the Markov data.
+        compile_chain : bool
+            Compile the on-the-fly chain for generation.
+        retain_uncompiled_chain : bool
+            Keep a training copy in memory when compiling an on-the-fly chain.
+
+        Returns
+        -------
+        Pregen | OnTheFly
+            The model used to generate replies.
+
+        """
         self.type = MarkovGeneratorType.PREGEN if markov_data.suffix == ".json" else MarkovGeneratorType.ON_THE_FLY
         return (
             self._load_markov_bank(markov_data)
             if self.type == MarkovGeneratorType.PREGEN
-            else self._load_markov_chain(markov_data)
+            else OnTheFly(markov_data, compile_chain=compile_chain, retain_uncompiled_chain=retain_uncompiled_chain)
         )
 
     # Public API ---------------------------------------------------------------
