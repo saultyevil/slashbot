@@ -51,9 +51,12 @@ Always run these and make sure they pass:
 
 If you changed models in `src/slashbot/database/`, add an Alembic migration and mention it in your summary.
 
+Review the docstrings of every function and method you added or changed, including private and nested helpers.
+Check each docstring against its signature and behaviour. Ruff can miss absent sections on private helpers.
+
 ## Coding Style
 
-Use four spaces, double quotes, and Ruff's 120-column formatting. Use `snake_case` for modules and functions and `PascalCase` for classes. Follow the surrounding code's type hints and docstring style.
+Use four spaces, double quotes, and Ruff's 120-column formatting. Use `snake_case` for modules and functions and `PascalCase` for classes. Follow the surrounding code's type hints.
 
 - Add type hints to new public functions, methods and attributes.
 - Prefer `pathlib.Path` over `os.path`, and f-strings over other formatting styles.
@@ -61,6 +64,18 @@ Use four spaces, double quotes, and Ruff's 120-column formatting. Use `snake_cas
 - Use British English in comments, docstrings and documentation (for example, "initialise", "behaviour").
 - Keep blocking I/O off the Discord event loop. Use async APIs or run blocking work in an executor.
 - Keep functions small and focused.
+
+### Docstrings
+
+Use NumPy-style docstrings for new functions and methods, including private (`_name`), nested and async helpers.
+Update the docstring when changing an existing function or method. Start with a short imperative summary, then
+add the applicable sections below, separated from the summary by a blank line.
+
+- `Parameters` documents every argument other than `self` or `cls`, with its name, type and purpose.
+- `Returns` documents non-`None` return values with their types and meaning. Use `Yields` for generators.
+- `Raises` documents exceptions callers are expected to handle.
+
+A one-line summary is sufficient when no section applies and it fully describes the behaviour.
 
 ## Reuse Existing Functionality
 
