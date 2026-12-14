@@ -153,8 +153,9 @@ class Slashbot:
         intents.messages = True
         intents.members = True
 
+        settings = get_settings()
         markov_generator = MarkovTextGenerator(
-            get_settings().markov.current_chain_location
+            settings.markov.current_chain_location
             if args.on_the_fly_markov
             else Path("data/markov/markov-sentences.json")
         )
@@ -164,6 +165,7 @@ class Slashbot:
             markov_generator=markov_generator,
             intents=intents,
             reload=bool(args.debug),
+            settings_path=Path(settings.config_file),
         )
 
         if args.debug:
@@ -175,7 +177,7 @@ class Slashbot:
             args.on_the_fly_markov,
             args.enable_markov_cache,
         )
-        bot.log_info("Config file: %s", get_settings().config_file)
+        bot.log_info("Config file: %s", settings.config_file)
 
         cogs_path = Path(__file__).parent.parent / "cogs"
         cogs_to_load = sorted([d.stem for d in cogs_path.iterdir() if d.is_dir() and not d.stem.startswith("_")])

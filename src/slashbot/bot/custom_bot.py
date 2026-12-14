@@ -1,6 +1,8 @@
 """Modified InteractionBot class."""
 
+import asyncio
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any
 
 from disnake.ext.commands import InteractionBot
@@ -9,6 +11,7 @@ from slashbot.database import DatabaseSQL, DeclarativeBase
 from slashbot.logger import Logger
 from slashbot.markov import MarkovGeneratorType, MarkovTextGenerator
 from slashbot.settings import get_settings
+from slashbot.watchers import watch_settings
 
 
 class CustomInteractionBot(InteractionBot, Logger):
@@ -22,18 +25,20 @@ class CustomInteractionBot(InteractionBot, Logger):
         *,
         enable_markov_cache: bool = False,
         markov_generator: MarkovTextGenerator | None = None,
+        settings_path: Path | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialise the bot.
 
         Parameters
         ----------
-        enable_markov_cache: bool
-            Whether or not to enable automatic Markov sentence generation,
-            default is False.
-        markov_generator: MarkovTextGenerator | None
-            The Markov generator shared by all cogs, default is None.
-        **kwargs : int
+        enable_markov_cache : bool, optional
+            Whether to enable automatic Markov sentence generation.
+        markov_generator : MarkovTextGenerator | None, optional
+            The Markov generator shared by all cogs.
+        settings_path : Path | None, optional
+            The startup configuration file to watch for changes. ``None`` disables watching.
+        **kwargs : Any
             The keyword arguments to pass to the parent class.
 
         """
@@ -41,6 +46,7 @@ class CustomInteractionBot(InteractionBot, Logger):
         Logger.__init__(self)
         self.cleanup_functions = []
         self.times_connected = 0
+        self._settings_path = settings_path
         self.db = DatabaseSQL(get_settings().files.database, DeclarativeBase)
         self.markov_generator = markov_generator
         self.use_markov_cache = bool(
@@ -52,6 +58,31 @@ class CustomInteractionBot(InteractionBot, Logger):
                 "Automatic Markov sentence generation is %s",
                 "enabled" if self.use_markov_cache else "disabled",
             )
+
+    async def start(self, token: str, *, reconnect: bool = True, ignore_session_start_limit: bool = False) -> None:
+        """Connect to Discord and run the settings watcher until the bot stops.
+
+        The watcher stays active across reconnects when a settings path is configured.
+
+        Parameters
+        ----------
+        token : str
+            The Discord bot token used to log in.
+        reconnect : bool, optional
+            Whether Disnake should attempt to reconnect after a connection failure.
+        ignore_session_start_limit : bool, optional
+            Whether Disnake should bypass its gateway session start limit check.
+
+        """
+        watcher = asyncio.create_task(watch_settings(self._settings_path)) if self._settings_path is not None else None
+        try:
+            await super().start(token, reconnect=reconnect, ignore_session_start_limit=ignore_session_start_limit)
+        finally:
+            if watcher is not None:
+                # Disnake also cancels pending tasks when its event loop shuts down.
+                if not watcher.cancelling():
+                    watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
 
     def add_function_to_cleanup(self, message: str | None, function: Callable, args: Iterable[Any]) -> None:
         """Add a function to the cleanup list.

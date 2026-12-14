@@ -1,8 +1,10 @@
+"""Load, validate and publish Slashbot settings."""
+
 import os
 import tomllib
-from functools import cache
 from pathlib import Path
-from typing import Any
+from threading import RLock
+from typing import Any, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -544,16 +546,126 @@ class Settings(BaseModel):
         with config_path.open("rb") as f:
             data = tomllib.load(f)
 
-        return cls(config_file=str(config_path.resolve()), **data)
+        data["config_file"] = str(config_path.resolve())
+        return cls.model_validate(data)
 
 
 def load_settings() -> Settings:
-    """Read bot settings from the selected TOML file."""
+    """Read bot settings from the selected TOML file.
+
+    Returns
+    -------
+    Settings
+        Settings loaded from ``BOT_CONFIG`` or the default ``bot-config.toml``.
+
+    """
     config_path = Path(os.getenv("BOT_CONFIG", "./bot-config.toml"))
     return Settings.from_toml(config_path)
 
 
-@cache
+_active_settings: Settings | None = None
+_settings_lock = RLock()
+_Model = TypeVar("_Model", bound=BaseModel)
+_COG_STARTUP_FIELDS = {
+    "chatbot": ("default_model", "default_chat_prompt"),
+    "markov": ("update_hour", "update_minute"),
+    "media_tracker": ("update_interval",),
+    "message_archive": ("database_location",),
+    "reminders": ("check_period",),
+    "spelling": ("servers", "custom_dictionary"),
+}
+
+
 def get_settings() -> Settings:
-    """Return the settings for this process, loading them on first use."""
-    return load_settings()
+    """Return the active settings snapshot, loading it on first use.
+
+    Returns
+    -------
+    Settings
+        The settings in effect at the time of the call. An operation can retain
+        this snapshot to read consistent values across a reload.
+
+    """
+    global _active_settings  # noqa: PLW0603
+    with _settings_lock:
+        if _active_settings is None:
+            _active_settings = load_settings()
+        return _active_settings
+
+
+def apply_settings(candidate: Settings) -> tuple[bool, list[str]]:
+    """Publish runtime changes while retaining settings that require a restart.
+
+    Parameters
+    ----------
+    candidate : Settings
+        A validated snapshot of the settings read from disk.
+
+    Returns
+    -------
+    changed : bool
+        Whether the active snapshot was replaced.
+    restart_required : list[str]
+        Dotted names of changed settings that still require a restart.
+
+    """
+    global _active_settings  # noqa: PLW0603
+    restart_required: list[str] = []
+
+    def keep_startup_values(active: _Model, new: _Model, section: str, *fields: str) -> _Model:
+        """Retain startup values and record changed fields that require a restart.
+
+        Parameters
+        ----------
+        active : _Model
+            The active settings model that holds the startup values.
+        new : _Model
+            The corresponding model from the newly loaded settings.
+        section : str
+            The dotted prefix for reported field names. An empty string denotes the root.
+        *fields : str
+            The names of fields whose values can change only on restart.
+
+        Returns
+        -------
+        _Model
+            The candidate model with startup values retained for the specified fields.
+
+        """
+        prefix = f"{section}." if section else ""
+        updates = {}
+        for field in fields:
+            startup_value = getattr(active, field)
+            if startup_value != getattr(new, field):
+                restart_required.append(f"{prefix}{field}")
+                updates[field] = startup_value
+        return new.model_copy(update=updates) if updates else new
+
+    with _settings_lock:
+        active = get_settings()
+        cogs = {
+            name: keep_startup_values(
+                getattr(active.cogs, name),
+                getattr(candidate.cogs, name),
+                f"cogs.{name}",
+                "enabled",
+                *_COG_STARTUP_FIELDS.get(name, ()),
+            )
+            for name in CogSettings.model_fields
+        }
+        updated = candidate.model_copy(
+            update={
+                "config_file": active.config_file,
+                "cogs": candidate.cogs.model_copy(update=cogs),
+                "files": keep_startup_values(active.files, candidate.files, "files", "database", "scheduled_posts"),
+                "logging": keep_startup_values(
+                    active.logging, candidate.logging, "logging", "logger_name", "log_location", "debug_log_location"
+                ),
+                "markov": keep_startup_values(active.markov, candidate.markov, "markov", "current_chain_location"),
+            }
+        )
+        updated = keep_startup_values(active, updated, "", "keys")
+        changed = updated != active
+        if changed:
+            _active_settings = updated
+    return changed, restart_required
