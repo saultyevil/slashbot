@@ -28,14 +28,13 @@ class Reminders(CustomCog):
 
         """
         super().__init__(bot)
-        self.my_timezone = datetime.datetime.now(datetime.UTC).astimezone().tzinfo
         self.check_reminders.change_interval(seconds=get_settings().cogs.reminders.check_period)
 
     # Private methods ----------------------------------------------------------
 
     @staticmethod
     def convert_user_requested_time_to_datetime(user_input: str) -> datetime.datetime:
-        """Return a datetime in the future, for a given format and time.
+        """Parse a reminder time using London time unless a zone is supplied.
 
         Parameters
         ----------
@@ -45,14 +44,17 @@ class Reminders(CustomCog):
         Returns
         -------
         datetime.datetime
-            A date time object for the reminder in the future.
+            Timezone-aware reminder time.
+
+        Raises
+        ------
+        ValueError
+            If the time cannot be parsed.
 
         """
-        # settings makes BST -> British Summer Time instead of Bangladesh, but
-        # it does some odd things. If you do something like 21:30 UTC+6, it will
-        # convert that date to the bot's local timezone. For an input of 21:30
-        # UTC+6 when the bot's timezone is UTC+1, future = 16:30 UTC + 1
-        parsed_date = dateparser.parse(user_input, settings={"TIMEZONE": "Europe/London"})
+        parsed_date = dateparser.parse(
+            user_input, settings={"TIMEZONE": "Europe/London", "RETURN_AS_TIMEZONE_AWARE": True}
+        )
         if not parsed_date:
             msg = f"Unable to parse date {user_input}"
             raise ValueError(msg)
@@ -200,12 +202,7 @@ class Reminders(CustomCog):
         except ValueError:
             await inter.response.send_message(f'Unable to understand timestamp "{when}"', ephemeral=True)
             return
-        if not reminder_date:
-            await inter.response.send_message(f'Unable to understand timestamp "{when}"', ephemeral=True)
-            return
-        if not reminder_date.tzinfo:
-            reminder_date = reminder_date.replace(tzinfo=self.my_timezone)
-        now = datetime.datetime.now(tz=self.my_timezone)
+        now = datetime.datetime.now(datetime.UTC)
         if reminder_date < now:
             date_string = reminder_date.strftime(r"%H:%M UTC%z %d %B %Y")
             await inter.response.send_message(f"{date_string} is in the past.", ephemeral=True)
