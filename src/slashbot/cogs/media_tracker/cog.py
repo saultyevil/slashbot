@@ -18,7 +18,7 @@ from .letterboxd import letterboxd_tracker
 from .tracker import MediaTracker, select_new_entries
 
 DEBUG_CHANNEL_ID = 1117059319230382140
-FEED_TIMEOUT_SECONDS = 10
+FEED_TIMEOUT_SECONDS = 15
 
 
 class MediaTrackers(CustomCog):
@@ -58,12 +58,26 @@ class MediaTrackers(CustomCog):
         client: httpx.AsyncClient,
         channel_ids: list[int],
     ) -> None:
+        """Fetch one account's feed, record new entries and queue notifications.
+
+        Parameters
+        ----------
+        tracker : MediaTracker[T]
+            The service adapter used to fetch and process the feed.
+        account : MediaAccount
+            The linked account whose feed to poll.
+        client : httpx.AsyncClient
+            The HTTP client shared by the current poll.
+        channel_ids : list[int]
+            The Discord channels to notify about new entries.
+
+        """
         try:
             async with asyncio.timeout(FEED_TIMEOUT_SECONDS):
                 response = await client.get(tracker.feed_url_template.format(quote(account.username, safe="")))
                 response.raise_for_status()
         except (httpx.HTTPError, httpx.InvalidURL, TimeoutError) as exc:
-            self.log_warning("Could not fetch %s feed for %s: %s", tracker.service, account.username, exc)
+            self.log_warning("Could not fetch %s feed for %s: %r", tracker.service, account.username, exc)
             return
 
         feed = await asyncio.to_thread(

@@ -12,7 +12,7 @@ from slashbot.cogs.media_tracker.cog import MediaTrackers
 from slashbot.cogs.media_tracker.delivery import batch_embeds
 from slashbot.database import DatabaseSQL, LoggedGameSQL, UserSQL, WatchedMovieSQL
 
-type FeedResponses = dict[str, str | httpx.RequestError]
+type FeedResponses = dict[str, str | httpx.RequestError | TimeoutError]
 
 
 @pytest.fixture
@@ -22,8 +22,26 @@ def feeds(monkeypatch: pytest.MonkeyPatch) -> FeedResponses:
     async_client = httpx.AsyncClient
 
     def serve_feed(request: httpx.Request) -> httpx.Response:
+        """Return the configured feed or raise its configured failure.
+
+        Parameters
+        ----------
+        request : httpx.Request
+            The request whose URL path selects the configured result.
+
+        Returns
+        -------
+        httpx.Response
+            The response containing the feed XML.
+
+        Raises
+        ------
+        httpx.RequestError or TimeoutError
+            The configured failure for the requested feed.
+
+        """
         content = responses[request.url.path]
-        if isinstance(content, httpx.RequestError):
+        if isinstance(content, httpx.RequestError | TimeoutError):
             raise content
         return httpx.Response(200, text=content, headers={"content-type": "application/rss+xml"})
 
@@ -219,20 +237,46 @@ async def test_outbox_write_failure_does_not_advance_the_cutoff(test_db: Databas
 
 
 @pytest.mark.asyncio
-async def test_backloggd_skips_bad_feed_and_malformed_item(test_db: DatabaseSQL, feeds: FeedResponses) -> None:
-    """A failed account request and an invalid item do not block other games."""
+@pytest.mark.parametrize(
+    ("failure", "warning"),
+    [(TimeoutError(), "TimeoutError()"), (httpx.ReadTimeout("Feed unavailable"), "ReadTimeout('Feed unavailable')")],
+)
+async def test_backloggd_skips_bad_feed_and_malformed_item(
+    test_db: DatabaseSQL,
+    feeds: FeedResponses,
+    caplog: pytest.LogCaptureFixture,
+    failure: httpx.ReadTimeout | TimeoutError,
+    warning: str,
+) -> None:
+    """Log feed failures and continue processing other accounts' games.
+
+    Parameters
+    ----------
+    test_db : DatabaseSQL
+        The temporary database for linked accounts and logged games.
+    feeds : FeedResponses
+        The fake responses keyed by feed URL path.
+    caplog : pytest.LogCaptureFixture
+        The captured logs to check for the fetch warning.
+    failure : httpx.ReadTimeout or TimeoutError
+        The exception to raise for an unavailable feed.
+    warning : str
+        The expected exception representation in the warning.
+
+    """
     cog = MediaTrackers(Mock(db=test_db, reload=False))
     await cog._run_tracker(cog.backloggd, [])  # noqa: SLF001
     await cog._run_tracker(cog.letterboxd, [])  # noqa: SLF001
     await test_db.upsert_row(UserSQL(discord_id=1, username="Unavailable", backloggd_username="unavailable"))
     await test_db.upsert_row(UserSQL(discord_id=2, username="Player", backloggd_username="player"))
-    feeds["/u/unavailable/reviews/rss/"] = httpx.ReadTimeout("Feed unavailable")
+    feeds["/u/unavailable/reviews/rss/"] = failure
     feeds["/u/player/reviews/rss/"] = rss_feed(
         game_item("No release year", "invalid", "Wed, 25 Nov 2026 06:05:39 +0000"),
         game_item("Example Game (2020)", "valid", "Wed, 25 Nov 2026 06:04:39 +0000"),
     )
 
     await cog._run_tracker(cog.backloggd, [])  # noqa: SLF001
+    assert f"Could not fetch backloggd feed for unavailable: {warning}" in caplog.text
     async with test_db.engine.connect() as conn:
         rows = (
             await conn.execute(select(LoggedGameSQL.title, LoggedGameSQL.game_year, LoggedGameSQL.user_rating))

@@ -51,6 +51,11 @@ On-the-fly Markov generation uses the uncompiled chain by default to save memory
 under `[markov]` and restart Slashbot to opt in. In compiled mode, incremental training reads the saved
 uncompiled chain from disk when needed.
 
+## Media feeds
+
+Letterboxd and Backloggd feed requests have a 15-second deadline per account. If a request fails, Slashbot logs the
+exception type and any message, then continues with the next account.
+
 ## Development
 
 The development environment uses Python 3.15.3, as pinned in `.python-version`. Use a current version of uv and run
