@@ -88,6 +88,20 @@ class MessageStore(BaseDatabaseSQL):
         self._group_lock = asyncio.Lock()
 
     async def _regroup(self, session: AsyncSession, message_id: int, channel_id: int, group_id: int | None) -> None:
+        """Rebuild the groups around an inserted, edited or deleted message.
+
+        Parameters
+        ----------
+        session : AsyncSession
+            Active transaction containing the message change.
+        message_id : int
+            Discord ID of the message.
+        channel_id : int
+            Discord ID of the channel containing the message.
+        group_id : int | None
+            Previous group of the changed message, or None if it was ungrouped.
+
+        """
         neighbours = []
         for comparison, ordering in (
             (MessageGroupingSQL.id < message_id, MessageGroupingSQL.id.desc()),
@@ -141,7 +155,20 @@ class MessageStore(BaseDatabaseSQL):
     async def upsert(
         self, message_id: int, content: str, *, author_id: int | None = None, channel_id: int | None = None
     ) -> None:
-        """Add a message, or replace the text of an existing message."""
+        """Store the cleaned text and refresh any affected groups.
+
+        Parameters
+        ----------
+        message_id : int
+            Discord ID of the message.
+        content : str
+            Cleaned text to store for training.
+        author_id : int | None, optional
+            Discord ID of the message author. Supply both IDs to group a new message.
+        channel_id : int | None, optional
+            Discord ID of the channel containing the message. Supply both IDs to group a new message.
+
+        """
         async with self._group_lock, self._get_async_session() as session:
             metadata = await session.get(MessageGroupingSQL, message_id)
             await session.merge(ArchivedMessageSQL(id=message_id, content=content))
@@ -154,7 +181,18 @@ class MessageStore(BaseDatabaseSQL):
             await session.commit()
 
     async def record_boundary(self, message_id: int, author_id: int, channel_id: int) -> None:
-        """Record an unarchivable message so groups cannot cross it."""
+        """Remove archived text and keep the message as a group boundary.
+
+        Parameters
+        ----------
+        message_id : int
+            Discord ID of the message.
+        author_id : int
+            Discord ID of the message author.
+        channel_id : int
+            Discord ID of the channel containing the message.
+
+        """
         async with self._group_lock, self._get_async_session() as session:
             metadata = await session.get(MessageGroupingSQL, message_id)
             if metadata is None:
@@ -166,7 +204,14 @@ class MessageStore(BaseDatabaseSQL):
             await session.commit()
 
     async def delete(self, message_id: int) -> None:
-        """Remove a message, if it is in the store."""
+        """Remove the message and regroup its neighbours if present.
+
+        Parameters
+        ----------
+        message_id : int
+            Discord ID of the message.
+
+        """
         async with self._group_lock, self._get_async_session() as session:
             metadata = await session.get(MessageGroupingSQL, message_id)
             await session.execute(delete(ArchivedMessageSQL).where(ArchivedMessageSQL.id == message_id))
@@ -178,7 +223,16 @@ class MessageStore(BaseDatabaseSQL):
             await session.commit()
 
     async def update_if_present(self, message_id: int, content: str) -> None:
-        """Update an archived or previously observed message."""
+        """Replace text for a known message, including a previous group boundary.
+
+        Parameters
+        ----------
+        message_id : int
+            Discord ID of the message.
+        content : str
+            Cleaned text to store for training.
+
+        """
         async with self._group_lock, self._get_async_session() as session:
             result = await session.execute(
                 update(ArchivedMessageSQL).where(ArchivedMessageSQL.id == message_id).values(content=content)
@@ -192,36 +246,88 @@ class MessageStore(BaseDatabaseSQL):
             await session.commit()
 
     async def contains(self, message_id: int) -> bool:
-        """Check if a message is in the store."""
+        """Check whether the archive holds text for a message.
+
+        Parameters
+        ----------
+        message_id : int
+            Discord ID of the message.
+
+        Returns
+        -------
+        bool
+            True if the message has stored text. Group boundaries alone do not count.
+
+        """
         async with self._get_async_session() as session:
             result = await session.execute(select(ArchivedMessageSQL.id).where(ArchivedMessageSQL.id == message_id))
             return result.first() is not None
 
     async def messages(self) -> list[str]:
-        """Get the text of all of the messages, oldest first."""
+        """Read individual messages in chronological order.
+
+        Returns
+        -------
+        list[str]
+            Cleaned message texts, oldest first.
+
+        """
         async with self._get_async_session() as session:
             result = await session.execute(select(ArchivedMessageSQL.content).order_by(ArchivedMessageSQL.id))
             return list(result.scalars().all())
 
     async def grouped_messages(self) -> list[str]:
-        """Get grouped message text, ordered by the first message in each group."""
+        """Read groups of consecutive messages from the same author.
+
+        Returns
+        -------
+        list[str]
+            Combined texts ordered by the first message in each group.
+
+        """
         async with self._get_async_session() as session:
             result = await session.execute(select(GroupedMessageSQL.content).order_by(GroupedMessageSQL.id))
             return list(result.scalars().all())
 
     async def grouping_backfilled(self, channel_id: int) -> bool:
-        """Check whether a channel has had a full grouping backfill."""
+        """Check whether the channel has completed its initial history scan.
+
+        Parameters
+        ----------
+        channel_id : int
+            Discord ID of the channel whose history is being tracked.
+
+        Returns
+        -------
+        bool
+            True if subsequent scans can use the configured history limit.
+
+        """
         async with self._get_async_session() as session:
             return await session.get(GroupingBackfillSQL, channel_id) is not None
 
     async def mark_grouping_backfilled(self, channel_id: int) -> None:
-        """Remember that a channel's full history was scanned."""
+        """Record completion of the channel's initial history scan.
+
+        Parameters
+        ----------
+        channel_id : int
+            Discord ID of the channel whose history is being tracked.
+
+        """
         async with self._get_async_session() as session:
             await session.merge(GroupingBackfillSQL(channel_id=channel_id))
             await session.commit()
 
     async def count(self) -> int:
-        """Get the number of stored messages."""
+        """Count individual messages with archived text.
+
+        Returns
+        -------
+        int
+            Number of archived messages, excluding boundaries.
+
+        """
         async with self._get_async_session() as session:
             result = await session.execute(select(func.count()).select_from(ArchivedMessageSQL))
             return result.scalar_one()
@@ -258,15 +364,27 @@ class MessageArchive(CustomCog):
 
     @staticmethod
     def _should_archive(message: disnake.Message) -> bool:
-        """Check if a message is from a human in a server, and so can be stored."""
+        """Check whether a message is eligible for content filtering.
+
+        Parameters
+        ----------
+        message : disnake.Message
+            Incoming Discord message to check.
+
+        Returns
+        -------
+        bool
+            True for messages from non-bot authors in a server.
+
+        """
         return not message.author.bot and message.guild is not None
 
     async def _backfill_channel(
         self, channel: disnake.abc.Messageable, limit: int | None, *, skip_archived: bool = True
     ) -> int:
-        """Archive messages missed while offline, for a single channel.
+        """Scan one channel for messages missed while offline.
 
-        Scan the bounded history even when live messages are already stored.
+        Continue past known messages so live arrivals cannot hide older gaps.
 
         Parameters
         ----------
@@ -275,13 +393,20 @@ class MessageArchive(CustomCog):
         limit : int | None
             The maximum number of messages to look at, or None for the entire
             history.
-        skip_archived : bool
-            Skip known messages unless rebuilding historical groups.
+        skip_archived : bool, optional
+            Skip messages with stored text by default. Set to False to rebuild
+            groups from the full channel history.
 
         Returns
         -------
         int
-            The number of messages which were added.
+            Number of messages written, including existing messages rewritten
+            during a full scan. Excludes group boundaries.
+
+        Raises
+        ------
+        disnake.HTTPException
+            If Discord cannot supply the channel history.
 
         """
         added = 0
@@ -298,7 +423,7 @@ class MessageArchive(CustomCog):
 
     @tasks.loop(count=1)
     async def backfill_archive(self) -> None:
-        """Catch up on messages sent while the bot was not running."""
+        """Scan each readable channel in full once, then limit subsequent scans."""
         limit = get_settings().cogs.message_archive.backfill_limit
         if limit <= 0:
             return
@@ -388,7 +513,10 @@ class MessageArchive(CustomCog):
 
     @commands.Cog.listener("on_raw_message_edit")
     async def update_uncached_message(self, payload: disnake.RawMessageUpdateEvent) -> None:
-        """Fetch uncached content edits to apply the usual mention cleaning.
+        """Refresh archived text after an uncached server message edit.
+
+        Ignore updates without content and messages without archived text.
+        Remove the archived message if Discord can no longer find it.
 
         Parameters
         ----------
