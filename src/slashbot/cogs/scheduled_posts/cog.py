@@ -1,5 +1,7 @@
 import asyncio
+from contextlib import ExitStack
 
+import aiohttp
 import disnake
 import yaml
 from disnake.ext import tasks
@@ -25,7 +27,7 @@ class ScheduledPost(BaseModel):
     minute: int
     markov_seed_word: str | None = None
     message: str | None = None
-    time_until_post: float | int | None = None
+    time_until_post: float = 0
 
     @field_validator("day")
     @classmethod
@@ -51,7 +53,7 @@ class ScheduledPost(BaseModel):
             raise ValueError(msg)
         return value
 
-    @field_validator("channels")
+    @field_validator("channels", mode="before")
     @classmethod
     def _validate_channels(cls, value: int | list[int]) -> int | list[int]:
         if isinstance(value, int):
@@ -131,21 +133,20 @@ class ScheduledPosts(CustomCog):
         This function doesn't return anything. It modifies self.scheduled_posts
         in place.
         """
+        delays = {}
         for post in self.scheduled_posts:
-            post.time_until_post = calculate_seconds_until(
-                post.day,
-                post.hour,
-                post.minute,
-                7,
-            )
+            slot = (post.day, post.hour, post.minute)
+            if slot not in delays:
+                delays[slot] = calculate_seconds_until(*slot, 7)
+            post.time_until_post = delays[slot]
 
     def order_scheduled_posts_by_soonest(self) -> None:
-        """Order the schedulded posts by the soonest post."""
+        """Order the scheduled posts by the soonest post."""
         self.calculate_time_until_post()
-        self.scheduled_posts.sort(key=lambda x: x.time_until_post)  # type: ignore
+        self.scheduled_posts.sort(key=lambda x: x.time_until_post)
 
     def get_scheduled_posts(self) -> None:
-        """Read in the scheduled posts Json file."""
+        """Load valid posts from the YAML file."""
         self.log_debug("Loading scheduled posts from %s", self.posts_path)
         try:
             with self.posts_path.open(encoding="utf-8") as file_in:
@@ -154,11 +155,15 @@ class ScheduledPosts(CustomCog):
             self.log_exception("Failed to load scheduled posts from %s", self.posts_path)
             raise
         posts = []
-        for post in posts_data:
+        for post in posts_data or []:
             try:
                 posts.append(ScheduledPost(**post))
-            except TypeError as e:
-                self.log_warning("Post '%s' is not valid: %s", post.get("title", "unknown"), e)
+            except (TypeError, ValueError) as e:
+                self.log_warning(
+                    "Post '%s' is not valid: %s",
+                    post.get("title", "unknown") if isinstance(post, dict) else "unknown",
+                    e,
+                )
                 continue
         self.scheduled_posts = posts
         self.log_info("%d scheduled posts loaded from %s", len(posts), self.posts_path)
@@ -190,69 +195,65 @@ class ScheduledPosts(CustomCog):
 
     @tasks.loop(seconds=1)
     async def post_loop(self) -> None:
-        """Task to loop over the scheduled posts.
-
-        Iterates over all the scheduled posts. For each post, the bot will
-        sleep for some time and then post the message, moving onto the next
-        message in the list after that.
-
-        Once all messages have been sent, the task will be complete and start
-        again in 10 seconds.
-        """
+        """Wait for each weekly deadline and isolate failures by post and channel."""
         await self.bot.wait_until_ready()
 
         if not self.scheduled_posts:
             self.get_scheduled_posts()
 
+        loop = asyncio.get_running_loop()
+        started = loop.time()
         self.order_scheduled_posts_by_soonest()
-
         for post in self.scheduled_posts:
-            # we first should update sleep_for, as the original value calculated
-            # when read in is no longer valid as it is a static, and not
-            # dynamic, value
-            sleep_for = calculate_seconds_until(int(post.day), int(post.hour), int(post.minute), 7)
-            self.log_info(
-                "Waiting %d seconds/%d minutes/%.1f hours until posting %s",
-                sleep_for,
-                int(sleep_for / 60),
-                sleep_for / 3600.0,
-                post.title,
-            )
-            await asyncio.sleep(sleep_for)
-
-            if post.markov_seed_word:
-                markov_sentence = self.get_random_markov_sentence(post.markov_seed_word, 1)
-                markov_sentence = markov_sentence.replace(  # type: ignore
-                    post.markov_seed_word,
-                    f"**{post.markov_seed_word}**",
-                )
-            else:
-                markov_sentence = ""
-            markov_sentence = markov_sentence.strip()
-
-            post_message = ""
-            if post.users:
-                post_message += " ".join([(await self.bot.fetch_user(user)).mention for user in post.users])
-            if post.message:
-                post_message += f" {post.message}"
-            post_message = post_message.strip()
-
-            for channel in post.channels:
-                channel_id = channel
-                channel = await self.bot.fetch_channel(channel_id)  # noqa: PLW2901
-                if not isinstance(channel, disnake.TextChannel | disnake.DMChannel):
-                    self.log_error("Scheduled post '%s' has invalid channel %s", post.title, channel_id)
+            delay = max(0, started + post.time_until_post - loop.time())
+            self.log_info("Waiting %.1f seconds until posting %s", delay, post.title)
+            await asyncio.sleep(delay)
+            try:
+                message = self._post_message(post)
+            except (OSError, ValueError):
+                self.log_exception("Cannot prepare scheduled post '%s'", post.title)
+                continue
+            for channel_id in post.channels:
+                try:
+                    channel = await self.bot.fetch_channel(channel_id)
+                    if not isinstance(channel, disnake.TextChannel | disnake.DMChannel):
+                        self.log_error("Scheduled post '%s' has invalid channel %s", post.title, channel_id)
+                        continue
+                    with ExitStack() as stack:
+                        files = []
+                        for path in post.files or []:
+                            attachment = await asyncio.to_thread(disnake.File, path)
+                            stack.callback(attachment.close)
+                            files.append(attachment)
+                        await channel.send(message, files=files or None)
+                except (aiohttp.ClientError, disnake.HTTPException, OSError, ValueError):
+                    self.log_exception("Cannot send scheduled post '%s' to %s", post.title, channel_id)
                     continue
-                # Check in this case, just to be safe as I don't want
-                # disnake.File to complain if it gets nothing
-                if post.files:
-                    await channel.send(
-                        f"{post_message} {markov_sentence}",
-                        files=[disnake.File(file) for file in post.files],
-                    )
-                else:
-                    await channel.send(f"{post_message} {markov_sentence}")
                 self.log_info("Sent scheduled post '%s' to channel %s", post.title, channel_id)
+
+    def _post_message(self, post: ScheduledPost) -> str:
+        """Build the shared message for a scheduled post.
+
+        Parameters
+        ----------
+        post : ScheduledPost
+            Post with optional mentions and Markov seed.
+
+        Returns
+        -------
+        str
+            Message to send to each channel.
+
+        """
+        parts = [f"<@{user}>" for user in post.users or []]
+        if post.message:
+            parts.append(post.message)
+        if post.markov_seed_word:
+            seed = post.markov_seed_word
+            sentence = self.get_random_markov_sentence(seed, 1)
+            if isinstance(sentence, str):
+                parts.append(sentence.replace(seed, f"**{seed}**").strip())
+        return " ".join(parts)
 
     @post_loop.error
     async def post_loop_error(self, exception: BaseException) -> None:
