@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.orm import InstrumentedAttribute
 
 from slashbot.database.base_sql import BaseDatabaseSQL
@@ -47,8 +47,49 @@ class DatabaseSQL(BaseDatabaseSQL):
         if reminders:
             await self.delete_row(reminders)
 
+    async def _list_reminders(
+        self, *, include_stale: bool = False, discord_id: int | None = None, due_by: datetime.datetime | None = None
+    ) -> list[ReminderSQL]:
+        """Select reminders in delivery order.
+
+        Parameters
+        ----------
+        include_stale : bool, optional
+            Include reminders already marked as notified.
+        discord_id : int, optional
+            Limit results to this user.
+        due_by : datetime.datetime, optional
+            Inclusive UTC cutoff for delivery.
+
+        Returns
+        -------
+        list[ReminderSQL]
+            Matching reminders, oldest first.
+
+        """
+        statement = select(ReminderSQL).order_by(ReminderSQL.date, ReminderSQL.id)
+        if not include_stale:
+            statement = statement.where(ReminderSQL.notified.is_(False))
+        if discord_id is not None:
+            statement = statement.where(ReminderSQL.user_id == discord_id)
+        if due_by is not None:
+            statement = statement.where(ReminderSQL.date <= due_by)
+        async with self._get_async_session() as session:
+            return list(await session.scalars(statement))
+
+    async def get_due_reminders(self) -> list[ReminderSQL]:
+        """Get pending reminders due at or before the current UTC time.
+
+        Returns
+        -------
+        list[ReminderSQL]
+            Due reminders in delivery order, or an empty list.
+
+        """
+        return await self._list_reminders(due_by=datetime.datetime.now(datetime.UTC))
+
     async def get_all_reminders(self, *, include_stale: bool = False) -> list[ReminderSQL]:
-        """Get all reminders in the database using query.
+        """List reminders in delivery order.
 
         Parameters
         ----------
@@ -61,9 +102,7 @@ class DatabaseSQL(BaseDatabaseSQL):
             A list of reminders.
 
         """
-        if include_stale:
-            return await self.query(ReminderSQL)
-        return await self.query(ReminderSQL, ReminderSQL.notified == False)  # noqa: E712
+        return await self._list_reminders(include_stale=include_stale)
 
     async def get_reminder(self, reminder_id: int) -> ReminderSQL | None:
         """Get a reminder from the database using query.
@@ -83,7 +122,7 @@ class DatabaseSQL(BaseDatabaseSQL):
         return reminders if reminders else None
 
     async def get_users_reminders(self, discord_id: int, *, include_stale: bool = False) -> list[ReminderSQL]:
-        """Get the active reminders for a user using query.
+        """List reminders for one user in delivery order.
 
         Parameters
         ----------
@@ -98,12 +137,10 @@ class DatabaseSQL(BaseDatabaseSQL):
             A list of reminders for the user.
 
         """
-        if include_stale:
-            return await self.query(ReminderSQL, ReminderSQL.user_id == discord_id)
-        return await self.query(ReminderSQL, ReminderSQL.notified == False, ReminderSQL.user_id == discord_id)  # noqa: E712
+        return await self._list_reminders(discord_id=discord_id, include_stale=include_stale)
 
     async def mark_reminder_as_notified(self, reminder_id: int) -> None:
-        """Update the "notified" column for a reminder using update_row.
+        """Mark a reminder as notified if it still exists.
 
         Parameters
         ----------
@@ -111,15 +148,8 @@ class DatabaseSQL(BaseDatabaseSQL):
             The ID of the reminder to mark as notified.
 
         """
-        reminder = await self.query(ReminderSQL, ReminderSQL.id == reminder_id)
-        if not reminder:
-            msg = f"No reminder with ID {reminder_id}"
-            raise ValueError(msg)
-        if not isinstance(reminder, ReminderSQL):
-            msg = "Internal error: query returned a row from the wrong table"
-            raise TypeError(msg)
-        reminder.notified = True
-        await self.upsert_row(reminder)
+        async with self._get_async_session() as session, session.begin():
+            await session.execute(update(ReminderSQL).where(ReminderSQL.id == reminder_id).values(notified=True))
 
     async def update_user(self, lookup_field: str, lookup_value: Any, field: str, value: Any) -> UserSQL:
         """Update a field for a user, looked up by any field.

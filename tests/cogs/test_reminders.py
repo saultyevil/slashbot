@@ -1,0 +1,80 @@
+import datetime
+from unittest.mock import AsyncMock, Mock, call
+
+import disnake
+import pytest
+
+from slashbot.cogs.reminders.cog import Reminders
+from slashbot.database import DatabaseSQL, ReminderSQL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "permanent"), [(TimeoutError(), False), (disnake.Forbidden(Mock(status=403), "denied"), True)]
+)
+async def test_delivery_continues_after_failure(error: Exception, *, permanent: bool) -> None:
+    """Retry temporary failures and deliver the next full-length reminder.
+
+    Parameters
+    ----------
+    error : Exception
+        Failure on the first send.
+    permanent : bool
+        Whether the first reminder should be retired.
+
+    """
+    cog = object.__new__(Reminders)
+    cog.bot = Mock(spec=disnake.Client)
+    cog.bot.get_user.return_value = cog.bot.get_channel.return_value = None
+    cog.db = AsyncMock()
+    cog.log_exception = Mock()
+    cog.log_debug = Mock()
+    cog.bot.fetch_user.return_value = Mock(mention="@user")
+    channel = cog.bot.fetch_channel.return_value = Mock(spec=disnake.TextChannel)
+    channel.send.side_effect = [error, None]
+    due = datetime.datetime(2025, 1, 1, 12, 34, tzinfo=datetime.UTC)
+    cog.db.get_due_reminders.return_value = [ReminderSQL(id=i, date=due, content="x" * 1024) for i in (1, 2)]
+    await Reminders.check_reminders.coro(cog)
+    assert cog.db.mark_reminder_as_notified.await_args_list == ([call(1), call(2)] if permanent else [call(2)])
+    embed = channel.send.await_args.kwargs["embed"]
+    assert embed.description == "x" * 1024
+    assert "12:34:00 UTC" in embed.footer.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [0, 1, 3])
+async def test_due_reminder_cycle(test_db: DatabaseSQL, count: int) -> None:
+    """Deliver only due reminders in order using cached Discord objects.
+
+    Parameters
+    ----------
+    test_db : DatabaseSQL
+        Temporary SQLite database.
+    count : int
+        Number of due reminders in the first cycle.
+
+    """
+    cog = object.__new__(Reminders)
+    cog.db = test_db
+    cog.bot = Mock(spec=disnake.Client)
+    cog.log_debug = Mock()
+    cog.bot.get_user.return_value = Mock(mention="@user")
+    channel = cog.bot.get_channel.return_value = Mock(spec=disnake.TextChannel)
+    now = datetime.datetime.now(datetime.UTC)
+    assert await test_db.get_due_reminders() == []
+    for days in [*range(1, count + 1), -1]:
+        await test_db.upsert_row(
+            ReminderSQL(user_id=1, channel_id=2, date=now - datetime.timedelta(days=days), content=str(days))
+        )
+
+    await Reminders.check_reminders.coro(cog)
+    await Reminders.check_reminders.coro(cog)
+    assert [item.kwargs["embed"].description for item in channel.send.await_args_list] == [
+        str(days) for days in range(count, 0, -1)
+    ]
+    cog.bot.fetch_user.assert_not_awaited()
+    cog.bot.fetch_channel.assert_not_awaited()
+    assert await test_db.get_due_reminders() == []
+    assert [row.content for row in await test_db.get_all_reminders()] == ["-1"]
+    assert len(await test_db.get_users_reminders(1, include_stale=True)) == count + 1
+    assert await test_db.get_users_reminders(2) == []
