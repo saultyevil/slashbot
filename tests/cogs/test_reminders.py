@@ -78,3 +78,34 @@ async def test_due_reminder_cycle(test_db: DatabaseSQL, count: int) -> None:
     assert [row.content for row in await test_db.get_all_reminders()] == ["-1"]
     assert len(await test_db.get_users_reminders(1, include_stale=True)) == count + 1
     assert await test_db.get_users_reminders(2) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [1, 4])
+async def test_private_reminder_pages(count: int) -> None:
+    """Keep short tables and send full-length reminders in private follow-ups.
+
+    Parameters
+    ----------
+    count : int
+        Number of reminders to display.
+
+    """
+    cog = object.__new__(Reminders)
+    cog.bot = Mock()
+    cog.db = cog.bot.db = AsyncMock()
+    inter = Mock(response=AsyncMock(), followup=AsyncMock())
+    due = datetime.datetime(2027, 1, 1, 9, tzinfo=datetime.UTC)
+    texts = [str(i) * (1024 if count > 1 else 10) for i in range(count)]
+    cog.db.get_users_reminders.return_value = [ReminderSQL(date=due, content=text) for text in texts]
+    await Reminders.show_reminders.callback(cog, inter)
+    inter.response.send_message.assert_awaited_once()
+    calls = [inter.response.send_message.await_args, *inter.followup.send.await_args_list]
+    assert len(calls) == count
+    for sent, text in zip(calls, texts, strict=True):
+        assert sent.kwargs["ephemeral"] is True
+        page = sent.args[0]
+        assert len(page) <= 2000  # noqa: PLR2004 - Discord message limit
+        assert text in page
+        assert "09:00 01 January 2027 (UTC)" in page
+        assert ("When" in page) == (count == 1)

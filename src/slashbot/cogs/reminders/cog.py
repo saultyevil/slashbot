@@ -12,6 +12,7 @@ from slashbot.bot.custom_cog import CustomCog
 from slashbot.bot.custom_command import slash_command_with_cooldown
 from slashbot.convertors import get_user_reminders
 from slashbot.database import ReminderSQL, UserSQL
+from slashbot.messages import split_text_into_chunks
 from slashbot.settings import get_settings
 
 
@@ -266,12 +267,12 @@ class Reminders(CustomCog):
 
     @slash_command_with_cooldown(name="show_reminders", description="View your reminders.")
     async def show_reminders(self, inter: disnake.ApplicationCommandInteraction) -> None:
-        """Show the reminders set for a user.
+        """Show the user their reminders in private, size-limited pages.
 
         Parameters
         ----------
-        inter: disnake.ApplicationCommandInteraction
-            The interaction object for the command.
+        inter : disnake.ApplicationCommandInteraction
+            Interaction requesting the reminder list.
 
         """
         user = await self.db.get_user("discord_id", inter.author.id)
@@ -286,20 +287,49 @@ class Reminders(CustomCog):
         if not reminders:
             await inter.response.send_message("You don't have any reminders.", ephemeral=True)
             return
-        reminders = sorted(
-            [(reminder.date.replace(tzinfo=datetime.UTC), reminder.content) for reminder in reminders],
-            key=lambda entry: entry[0],
-        )
-        reminders = [(entry[0].strftime(r"%H:%M %d %B %Y (UTC)"), entry[1]) for entry in reminders]
+        pages = self._reminder_pages(reminders)
+        await inter.response.send_message(pages[0], ephemeral=True)
+        for page in pages[1:]:
+            await inter.followup.send(page, ephemeral=True)
 
-        # Create table using PrettyTable, so it looks nicer
-        table = PrettyTable()
-        table.add_rows(reminders)
+    @staticmethod
+    def _reminder_pages(reminders: list[ReminderSQL]) -> list[str]:
+        """Keep short tables intact and group longer lists into dated entries.
+
+        Parameters
+        ----------
+        reminders : list[ReminderSQL]
+            Pending reminders in delivery order.
+
+        Returns
+        -------
+        list[str]
+            Private response bodies including the count and current UTC time.
+
+        """
+        limit = min(get_settings().discord.max_chars, 2000)
+        noun = "reminder" if len(reminders) == 1 else "reminders"
+        prefix = f"You have {len(reminders)} {noun} set.\n```\n"
+        now = datetime.datetime.now(datetime.UTC)
+        suffix = f"\n```\nCurrent UTC time: {now:%H:%M %d %B %Y}"
+        rows = [(f"{item.date:%H:%M %d %B %Y} (UTC)", item.content.replace("`", "`\u200b")) for item in reminders]
+        table = PrettyTable(["When", "Reminder"])
         table.align = "r"
-        table.field_names = ["When", "Reminder"]
-        table._max_width = {"When": 25, "Reminder": 75}  # noqa: SLF001
-        message = f"You have {len(reminders)} reminders set.\n```"
-        message += table.get_string() + "```"
-        message += f"Current UTC time: {datetime.datetime.now(tz=datetime.UTC).strftime(r'%H:%M %d %B %Y')}"
+        table.max_width["Reminder"] = 75
+        table.add_rows(rows)
+        rendered = prefix + table.get_string() + suffix
+        if len(rendered) <= limit:
+            return [rendered]
 
-        await inter.response.send_message(message, ephemeral=True)
+        pages = []
+        body = ""
+        for date, content in rows:
+            budget = limit - len(prefix + date + "\n" + suffix)
+            for chunk in split_text_into_chunks(content, max(budget, 1)) or [""]:
+                entry = f"{date}\n{chunk}"
+                if body and len(prefix + body + "\n\n" + entry + suffix) > limit:
+                    pages.append(prefix + body + suffix)
+                    body = ""
+                body = f"{body}\n\n{entry}" if body else entry
+        pages.append(prefix + body + suffix)
+        return pages
