@@ -4,6 +4,7 @@ import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -219,8 +220,8 @@ class _Channel:
 
 
 @pytest.mark.asyncio
-async def test_backfill_stops_at_archived_message(store: MessageStore) -> None:
-    """Backfilling adds missed messages and stops at the first archived one."""
+async def test_backfill_continues_past_live_message(store: MessageStore) -> None:
+    """Find missed messages older than a message archived live."""
     await store.upsert(3, "already here")
     cog = SimpleNamespace(store=store, _should_archive=MessageArchive._should_archive)  # noqa: SLF001
     cog._backfill_channel = lambda c, n: MessageArchive._backfill_channel(cog, c, n)  # noqa: SLF001
@@ -230,16 +231,16 @@ async def test_backfill_stops_at_archived_message(store: MessageStore) -> None:
             _message(5, "a bot said this", bot=True),
             _message(4, "/command"),
             _message(3, "already here"),
-            _message(2, "should not be reached"),
+            _message(2, "missed message"),
         ]
     )
-    assert await cog._backfill_channel(channel, 100) == 1  # noqa: SLF001
-    assert await store.messages() == ["already here", "newest message"]
-    assert channel.seen == 4  # noqa: PLR2004
+    assert await cog._backfill_channel(channel, 100) == 2  # noqa: SLF001, PLR2004
+    assert await store.messages() == ["missed message", "already here", "newest message"]
+    assert channel.seen == 5  # noqa: PLR2004
 
     # running again adds nothing and does not duplicate
     assert await cog._backfill_channel(_Channel([_message(6, "newest message"), _message(3, "x")]), 100) == 0  # noqa: SLF001
-    assert await store.count() == 2  # noqa: PLR2004
+    assert await store.count() == 3  # noqa: PLR2004
 
 
 @pytest.mark.asyncio
@@ -256,7 +257,7 @@ async def test_full_backfill_ignores_limit_and_archived(store: MessageStore) -> 
     await store.upsert(10, "archived live while backfilling")
     cog = SimpleNamespace(store=store, _should_archive=MessageArchive._should_archive)  # noqa: SLF001
     channel = _Channel([_message(i, f"message {i}") for i in range(10, 0, -1)])
-    added = await MessageArchive._backfill_channel(cog, channel, None, stop_at_archived=False)  # noqa: SLF001
+    added = await MessageArchive._backfill_channel(cog, channel, None, skip_archived=False)  # noqa: SLF001
     assert added == 10  # noqa: PLR2004
     assert await store.count() == 10  # noqa: PLR2004
     assert channel.seen == 10  # noqa: PLR2004
@@ -269,7 +270,7 @@ async def test_full_backfill_groups_existing_archive(store: MessageStore) -> Non
     await store.upsert(2, "what is up?")
     cog = _cog(store)
     channel = _Channel([_message(3, "fine", author_id=2), _message(2, "what is up?"), _message(1, "hello")])
-    await MessageArchive._backfill_channel(cog, channel, None, stop_at_archived=False)  # noqa: SLF001
+    await MessageArchive._backfill_channel(cog, channel, None, skip_archived=False)  # noqa: SLF001
     assert await store.grouped_messages() == ["hello. what is up?", "fine"]
     assert await store.messages() == ["hello", "what is up?", "fine"]
 
@@ -298,7 +299,7 @@ async def test_backfill_scans_existing_archive_once(store: MessageStore, monkeyp
     assert await store.grouping_backfilled(channel.id)
 
     await MessageArchive.backfill_archive.coro(cog)
-    assert channel.seen == 4  # noqa: PLR2004
+    assert channel.seen == 5  # noqa: PLR2004
 
 
 @pytest.mark.asyncio
@@ -366,3 +367,30 @@ async def test_generate_chain_script_requires_grouped_messages(store: MessageSto
     with pytest.raises(ValueError, match="grouped_messages"):
         await asyncio.to_thread(module.train, tmp_path / "nested" / "messages.db", tmp_path / "out")
     assert not (tmp_path / "out" / "chain.pickle").exists()
+
+
+@pytest.mark.asyncio
+async def test_uncached_edit_and_bulk_delete(store: MessageStore) -> None:
+    """Apply uncached text edits and remove purged messages from groups.
+
+    Parameters
+    ----------
+    store : MessageStore
+        Temporary archive.
+
+    """
+    cog = object.__new__(MessageArchive)
+    cog.store = store
+    cog.bot = Mock()
+    fetch = AsyncMock(return_value=_message(1, "updated"))
+    cog.bot.get_channel.return_value.fetch_message = fetch
+    for number in (1, 2, 3):
+        await cog.archive_message(_message(number, "original"))
+    event = SimpleNamespace(cached_message=None, guild_id=1, channel_id=1, message_id=1, data={})
+    await cog.update_uncached_message(event)
+    fetch.assert_not_awaited()
+    event.data["content"] = "updated"
+    await cog.update_uncached_message(event)
+    await cog.remove_deleted_messages(SimpleNamespace(message_ids={2, 3}))
+    assert await store.messages() == ["updated"]
+    assert await store.grouped_messages() == ["updated"]

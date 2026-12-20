@@ -262,12 +262,11 @@ class MessageArchive(CustomCog):
         return not message.author.bot and message.guild is not None
 
     async def _backfill_channel(
-        self, channel: disnake.abc.Messageable, limit: int | None, *, stop_at_archived: bool = True
+        self, channel: disnake.abc.Messageable, limit: int | None, *, skip_archived: bool = True
     ) -> int:
         """Archive messages missed while offline, for a single channel.
 
-        Walks back from the newest message and, by default, stops at the first
-        message which is already archived.
+        Scan the bounded history even when live messages are already stored.
 
         Parameters
         ----------
@@ -276,10 +275,8 @@ class MessageArchive(CustomCog):
         limit : int | None
             The maximum number of messages to look at, or None for the entire
             history.
-        stop_at_archived : bool
-            Whether to stop at the first archived message. This should be False
-            for a full backfill, where messages archived live while it runs
-            would otherwise end the walk early.
+        skip_archived : bool
+            Skip known messages unless rebuilding historical groups.
 
         Returns
         -------
@@ -289,8 +286,8 @@ class MessageArchive(CustomCog):
         """
         added = 0
         async for message in channel.history(limit=limit):
-            if stop_at_archived and await self.store.contains(message.id):
-                break
+            if skip_archived and await self.store.contains(message.id):
+                continue
             content = clean(message.clean_content) if self._should_archive(message) else ""
             if content:
                 await self.store.upsert(message.id, content, author_id=message.author.id, channel_id=message.channel.id)
@@ -313,7 +310,7 @@ class MessageArchive(CustomCog):
                 try:
                     full_history = not await self.store.grouping_backfilled(channel.id)
                     total += await self._backfill_channel(
-                        channel, None if full_history else limit, stop_at_archived=not full_history
+                        channel, None if full_history else limit, skip_archived=not full_history
                     )
                     if full_history:
                         await self.store.mark_grouping_backfilled(channel.id)
@@ -375,3 +372,40 @@ class MessageArchive(CustomCog):
 
         """
         await self.store.delete(payload.message_id)
+
+    @commands.Cog.listener("on_raw_bulk_message_delete")
+    async def remove_deleted_messages(self, payload: disnake.RawBulkMessageDeleteEvent) -> None:
+        """Remove purged messages and rebuild affected groups.
+
+        Parameters
+        ----------
+        payload : disnake.RawBulkMessageDeleteEvent
+            IDs removed by Discord.
+
+        """
+        for message_id in payload.message_ids:
+            await self.store.delete(message_id)
+
+    @commands.Cog.listener("on_raw_message_edit")
+    async def update_uncached_message(self, payload: disnake.RawMessageUpdateEvent) -> None:
+        """Fetch uncached content edits to apply the usual mention cleaning.
+
+        Parameters
+        ----------
+        payload : disnake.RawMessageUpdateEvent
+            Partial update from Discord.
+
+        """
+        if payload.cached_message is not None or payload.guild_id is None or "content" not in payload.data:
+            return
+        if not await self.store.contains(payload.message_id):
+            return
+        try:
+            channel = self.bot.get_channel(payload.channel_id) or await self.bot.fetch_channel(payload.channel_id)
+            message = await channel.fetch_message(payload.message_id)
+        except disnake.NotFound:
+            await self.store.delete(payload.message_id)
+        except disnake.HTTPException:
+            self.log_exception("Cannot fetch edited message %s", payload.message_id)
+        else:
+            await self.update_edited_message(message, message)
