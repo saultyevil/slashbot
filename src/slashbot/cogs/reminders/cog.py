@@ -117,21 +117,10 @@ class Reminders(CustomCog):
 
     @tasks.loop()
     async def check_reminders(self) -> None:
-        """Check if any reminders need to be sent wherever needed."""
-        dt_now = datetime.datetime.now(tz=datetime.UTC)
-        reminders = await self.db.get_all_reminders()
-
+        """Deliver pending reminders in due order and retry temporary failures next cycle."""
+        reminders = await self.db.get_due_reminders()
         sent = 0
-        skipped = 0
         for reminder in reminders:
-            # Be careful, reminders are stored as UTC+0, so we don't need to
-            # convert the times back to UTC!!!! But we still need to make it
-            # timezone aware.
-            reminder_date = reminder.date.replace(tzinfo=datetime.UTC)
-            if reminder_date > dt_now:
-                skipped += 1
-                continue
-
             try:
                 await self._send_reminder(reminder)
             except (disnake.NotFound, disnake.Forbidden, TypeError):
@@ -144,7 +133,7 @@ class Reminders(CustomCog):
             await self.db.mark_reminder_as_notified(reminder.id)
             sent += 1
 
-        self.log_debug("Reminder cycle complete: checked=%d sent=%d skipped=%d", len(reminders), sent, skipped)
+        self.log_debug("Reminder cycle complete: due=%d sent=%d", len(reminders), sent)
 
     async def _send_reminder(self, reminder: ReminderSQL) -> None:
         """Send one reminder to its original channel.
@@ -164,8 +153,8 @@ class Reminders(CustomCog):
             If the channel cannot receive messages.
 
         """
-        user = await self.bot.fetch_user(reminder.user_id)
-        channel = await self.bot.fetch_channel(reminder.channel_id)
+        user = self.bot.get_user(reminder.user_id) or await self.bot.fetch_user(reminder.user_id)
+        channel = self.bot.get_channel(reminder.channel_id) or await self.bot.fetch_channel(reminder.channel_id)
         if not isinstance(channel, disnake.abc.Messageable):
             msg = "Reminder channel cannot receive messages"
             raise TypeError(msg)
@@ -300,8 +289,6 @@ class Reminders(CustomCog):
         if not reminders:
             await inter.response.send_message("You don't have any reminders.", ephemeral=True)
             return
-        if not isinstance(reminders, list):
-            reminders = [reminders]
         reminders = sorted(
             [(reminder.date.replace(tzinfo=datetime.UTC), reminder.content) for reminder in reminders],
             key=lambda entry: entry[0],

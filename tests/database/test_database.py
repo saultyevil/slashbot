@@ -1,7 +1,9 @@
+import datetime
+
 import pytest
 from sqlalchemy import inspect
 
-from slashbot.database import DatabaseSQL, UserSQL
+from slashbot.database import DatabaseSQL, ReminderSQL, UserSQL
 
 
 async def create_test_user(db: DatabaseSQL) -> UserSQL:
@@ -117,4 +119,18 @@ async def test_mark_reminder_as_notified(test_db: DatabaseSQL) -> None:
 
 @pytest.mark.asyncio
 async def test_reminder_deletion(test_db: DatabaseSQL) -> None:
-    """Test that a reminder can be deleted."""
+    """Ignore a delivery acknowledgement after a user deletes the reminder.
+
+    Parameters
+    ----------
+    test_db : DatabaseSQL
+        Temporary SQLite database.
+
+    """
+    user = await create_test_user(test_db)
+    reminder = await test_db.upsert_row(
+        ReminderSQL(user_id=user.id, channel_id=2, date=datetime.datetime.now(datetime.UTC), content="due")
+    )
+    await test_db.delete_reminder(reminder.id)
+    await test_db.mark_reminder_as_notified(reminder.id)
+    assert await test_db.get_all_reminders(include_stale=True) == []
