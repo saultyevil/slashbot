@@ -12,9 +12,25 @@ class FakeGenerator:
     """A generator which counts how many sentences were computed."""
 
     def __init__(self) -> None:
+        """Start with no generated sentences."""
         self.computed = 0
 
     def generate_response(self, amount: int = 1, seed_word: str | None = None) -> list[str]:
+        """Generate numbered sentences and track the total.
+
+        Parameters
+        ----------
+        amount : int
+            Number of sentences.
+        seed_word : str | None
+            Optional starting word.
+
+        Returns
+        -------
+        list[str]
+            Generated sentences.
+
+        """
         sentences = [f"{seed_word} sentence {self.computed + i}" for i in range(amount)]
         self.computed += amount
         return sentences
@@ -42,6 +58,7 @@ def _cog(*, use_cache: bool = True) -> SimpleNamespace:
 
 @pytest.mark.asyncio
 async def test_populate_fills_cache() -> None:
+    """Fill the cache once."""
     cog = _cog()
     await cog._populate_markov_cache()  # noqa: SLF001
     assert len(cog._markov_sentences["weather"]) == get_settings().markov.num_pregen_sentences  # noqa: SLF001
@@ -53,6 +70,7 @@ async def test_populate_fills_cache() -> None:
 
 @pytest.mark.asyncio
 async def test_cached_sentence_is_served_without_computing_and_refilled() -> None:
+    """Serve cached text and replenish low stock."""
     cog = _cog()
     await cog._populate_markov_cache()  # noqa: SLF001
     generator = cog.bot.markov_generator
@@ -71,6 +89,7 @@ async def test_cached_sentence_is_served_without_computing_and_refilled() -> Non
 
 @pytest.mark.asyncio
 async def test_partial_cache_is_topped_up_with_generated_sentences() -> None:
+    """Generate only the missing sentences."""
     cog = _cog()
     cog._markov_sentences["weather"] = deque(["cached"])  # noqa: SLF001
     result = cog._get_random_markov_sentence("weather", 3)  # noqa: SLF001
@@ -80,6 +99,7 @@ async def test_partial_cache_is_topped_up_with_generated_sentences() -> None:
 
 
 def test_uncached_seed_and_disabled_cache_generate_directly() -> None:
+    """Bypass the cache when disabled or missing a seed."""
     cog = _cog()
     assert cog._get_random_markov_sentence("other", 1).startswith("other")  # noqa: SLF001
     assert cog._get_random_markov_sentence(None, 2) == ["None sentence 1", "None sentence 2"]  # noqa: SLF001
@@ -91,6 +111,7 @@ def test_uncached_seed_and_disabled_cache_generate_directly() -> None:
 
 
 def test_no_generator_gives_message() -> None:
+    """Report an unavailable generator."""
     cog = _cog(use_cache=False)
     cog.bot.markov_generator = None
     assert cog._get_random_markov_sentence("x", 2) == ["Markov generation is not available."] * 2  # noqa: SLF001
@@ -99,7 +120,7 @@ def test_no_generator_gives_message() -> None:
 @pytest.mark.asyncio
 async def test_refill_runs_off_the_event_loop() -> None:
     """Generation happens in a worker thread so the loop stays responsive."""
-    import threading  # noqa: PLC0415
+    import threading
 
     cog = _cog()
     threads = []

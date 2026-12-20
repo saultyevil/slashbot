@@ -114,23 +114,22 @@ class ClaudeClient(AbstractClient):
         return {"role": role.value, "content": [text_content, *image_content, *video_content]}
 
     def _create_video_input_object(self, model: str, videos: VideoInput | list[VideoInput]) -> dict | list[dict]:
-        """Create a payload for a video request.
+        """Return an empty payload because Claude does not support video input.
 
         Parameters
         ----------
         model : str
             The name of the model.
-        videos : VisionVideo | list[VisionVideo]
-            The videos(s) to format into a payload.
+        videos : VideoInput | list[VideoInput]
+            Video inputs required by the shared client interface.
 
         Returns
         -------
         dict | list[dict]
-            The correctly formatted payload for video inputs.
+            An empty list.
 
         """
-        if model not in self.VIDEO_MODELS:
-            return []
+        del model, videos
         return []
 
     async def _send_request(

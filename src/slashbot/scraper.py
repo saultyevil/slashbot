@@ -33,8 +33,8 @@ class FirefoxWebScraper(Logger):
         options.add_argument("--window-size=1920,1080")
         options.set_preference("browser.startup.homepage", "about:blank")
         options.set_preference("startup.homepage_welcome_url", "about:blank")
-        options.set_preference("browser.cache.disk.enable", False)
-        options.set_preference("browser.shell.checkDefaultBrowser", False)
+        options.set_preference("browser.cache.disk.enable", value=False)
+        options.set_preference("browser.shell.checkDefaultBrowser", value=False)
 
         if Path("/usr/local/bin/geckodriver").exists():
             service = Service("/usr/local/bin/geckodriver")
@@ -79,7 +79,6 @@ class FirefoxWebScraper(Logger):
             decline_button.click()
         except TimeoutException:
             self.log_debug("No cookie banner found")
-            pass
 
     def _scroll_and_click(self, by: str, value: str) -> None:
         """Scrolls to an element and clicks it.
@@ -104,7 +103,7 @@ class FirefoxWebScraper(Logger):
                 expected_conditions.element_to_be_clickable((by, value)),
             )
             clickable_element.click()
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.log_exception("Failed to scroll and click locator: strategy=%s", by)
             raise
         self.log_debug("Clicked scraper locator: strategy=%s", by)

@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
     from slashbot.bot.custom_bot import CustomInteractionBot
 
+MESSAGES_PER_TURN = 2
 model = "claude-haiku-4-5"
 
 
@@ -87,7 +88,7 @@ async def test_chat_responds_for_new_input() -> None:
     response = await chat.chat("test-user", LLMInput(text_input))
 
     assert response.message == confirmation_text
-    assert len(chat) == 2
+    assert len(chat) == MESSAGES_PER_TURN
 
     assert chat.messages[0].role == InputRole.user
     assert chat.messages[1].role == InputRole.assistant
@@ -102,14 +103,14 @@ async def test_chat_shrinks() -> None:
     # start conversation
     get_settings().cogs.chatbot.chat_token_window_size = 1000
     await chat.chat("test-user", LLMInput(TextInput("Hello! Say something funny :-).")))
-    assert len(chat) == 2
+    assert len(chat) == MESSAGES_PER_TURN
 
     # set window to be small, only the two new messages should be left
     get_settings().cogs.chatbot.chat_token_window_size = 10
     await chat.chat("test-user", LLMInput(TextInput("Hello again! What was your previous joke?")))
-    assert len(chat) == 2
+    assert len(chat) == MESSAGES_PER_TURN
 
     # set window to be big again so there should be 4 mesasages now
     get_settings().cogs.chatbot.chat_token_window_size = 2048
     await chat.chat("test-user", LLMInput(TextInput("What's the capital of France?")))
-    assert len(chat) == 4
+    assert len(chat) == 2 * MESSAGES_PER_TURN
