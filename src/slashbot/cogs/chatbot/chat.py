@@ -72,12 +72,26 @@ class Chat(Logger):
     SUPPORTED_MODELS = LLM.SUPPORTED_MODELS
 
     def __init__(self, chat_id: str, model: str, system_prompt: str | None = None, **kwargs: Any) -> None:
-        """Create an LLM chat."""
+        """Create a conversation with its own generation lock.
+
+        Parameters
+        ----------
+        chat_id : str
+            Identifier for the conversation.
+        model : str
+            Model used to generate replies.
+        system_prompt : str | None, optional
+            Initial instructions, defaulting to the configured chat prompt.
+        **kwargs : Any
+            Additional logger options.
+
+        """
         super().__init__(**kwargs, prepend_msg=f"[Chat {chat_id}]")
 
         self._prompt = system_prompt or load_prompt(get_settings().cogs.chatbot.default_chat_prompt).prompt
         self._bot_display_name: str | None = None
 
+        self.generation_lock = asyncio.Lock()
         self.chat_id: str = chat_id
         self.llm: LLM = LLM(model, self._combined_system_prompt)
         self.messages: Messages = Messages()
@@ -130,12 +144,6 @@ class Chat(Logger):
     def size(self) -> int:
         """The number of messages in the chat."""
         return len(self.messages)
-
-    async def _count_tokens_in_chat(self) -> None:
-        """Count the number of tokens in the chat."""
-        for message in self.messages:
-            if self.messages.tokens == 0:
-                await message.count_tokens(self.llm)
 
     async def shrink_images_to_window(self) -> None:
         """Remove images from the oldest messages until the chat is within the maximum allowed images."""

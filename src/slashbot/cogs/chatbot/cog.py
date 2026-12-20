@@ -38,7 +38,7 @@ class ChatBot(CustomCog):
     """AI chatbot cog for Discord."""
 
     def __init__(self, bot: CustomInteractionBot) -> None:
-        """Initialise the cog.
+        """Initialise the channel conversations and prompt catalogue.
 
         Parameters
         ----------
@@ -54,8 +54,6 @@ class ChatBot(CustomCog):
         self.channels = Channels(settings.default_model)
         self._available_prompts: dict[str, str] = {}
         self._prompt_watch_task: asyncio.Task[None] | None = None
-
-        self._lock = asyncio.Lock()
 
     async def cog_load(self) -> None:
         """Start the prompt watcher when the cog loads."""
@@ -319,7 +317,7 @@ class ChatBot(CustomCog):
 
     @profile
     async def _get_assistant_response(self, message: disnake.Message) -> LLMResponse:
-        """Get a response from the Chat assistant.
+        """Generate one reply at a time per conversation.
 
         Parameters
         ----------
@@ -353,10 +351,11 @@ class ChatBot(CustomCog):
                     + content
                 )
 
-        async with self._lock:
+        chat = self.chats[message.channel.id]
+        async with chat.generation_lock:
             bot_member = message.guild.me if message.guild is not None else None
             bot_user = bot_member or self.bot.user
-            response = await self.chats[message.channel.id].chat(
+            response = await chat.chat(
                 message.author.display_name,
                 content,
                 message_timestamp=message.created_at,

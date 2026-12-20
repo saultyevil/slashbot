@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -114,3 +115,67 @@ async def test_chat_shrinks() -> None:
     get_settings().cogs.chatbot.chat_token_window_size = 2048
     await chat.chat("test-user", LLMInput(TextInput("What's the capital of France?")))
     assert len(chat) == 2 * MESSAGES_PER_TURN
+
+
+@pytest.mark.asyncio
+async def test_generation_is_serial_per_channel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Allow another channel to reply while two turns queue in one conversation.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Replace live model calls with controlled replies.
+
+    """
+    monkeypatch.setattr(get_settings().keys, "claude", "test-api-key")
+    bot = SimpleNamespace(db=None, user=SimpleNamespace(display_name="Slashbot"))
+    cog = ChatBot(cast("CustomInteractionBot", bot))
+    cog.chats.model = model
+    started = asyncio.Event()
+    release = asyncio.Event()
+    reply = LLMResponse("Yes.", tokens_used=20, input_tokens=19, output_tokens=1)
+
+    async def wait_for_release(_messages: list[LLMInput]) -> LLMResponse:
+        """Hold generation until the other channel has replied.
+
+        Parameters
+        ----------
+        _messages : list[LLMInput]
+            Conversation passed to the model.
+
+        Returns
+        -------
+        LLMResponse
+            Fixed reply for the blocked channel.
+
+        """
+        started.set()
+        await release.wait()
+        return reply
+
+    generate = AsyncMock(side_effect=wait_for_release)
+    monkeypatch.setattr(cog.chats[1].llm, "generate_response", generate)
+    monkeypatch.setattr(cog.chats[2].llm, "generate_response", AsyncMock(return_value=reply))
+    fields = {
+        "guild": None,
+        "author": SimpleNamespace(display_name="Alex"),
+        "created_at": datetime.now(UTC),
+        "content": "Hi",
+        "clean_content": "Hi",
+        "attachments": [],
+        "embeds": [],
+        "reference": None,
+    }
+    first, other = [cast("Message", SimpleNamespace(channel=SimpleNamespace(id=i), **fields)) for i in (1, 2)]
+    respond = cog._get_assistant_response  # noqa: SLF001
+    async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+        tasks.create_task(respond(first))
+        await started.wait()
+        queued = tasks.create_task(respond(first))
+        independent = tasks.create_task(respond(other))
+        assert await independent is reply
+        assert not queued.done()
+        generate.assert_awaited_once()
+        release.set()
+    assert queued.result() is reply
+    assert len(generate.await_args.args[0]) == MESSAGES_PER_TURN + 1
