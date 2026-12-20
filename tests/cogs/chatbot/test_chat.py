@@ -71,6 +71,7 @@ async def test_discord_message_prefix_reaches_model(
 
 
 @pytest.mark.asyncio
+@pytest.mark.live
 async def test_chat_responds_for_new_input() -> None:
     """Test that a Chat will return a response for a given input."""
     chat = Chat("1", model)
@@ -93,6 +94,7 @@ async def test_chat_responds_for_new_input() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.live
 async def test_chat_shrinks() -> None:
     """Test that the chat shrinks when exceeding the context window."""
     chat = Chat("2", model)
