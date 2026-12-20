@@ -130,7 +130,7 @@ class Markov(CustomCog):
         # messages starting with ? are handled by the seed word listener
         if message.content.lstrip().startswith("?") or self.markov_generator is None:
             return
-        if random.random() >= get_settings().cogs.markov.random_response_chance:  # noqa: S311
+        if random.random() >= get_settings().cogs.markov.random_response_chance:
             return
         async with message.channel.typing():
             sentences = await asyncio.to_thread(self.generate_sentences, None, 1)
@@ -204,7 +204,7 @@ class Markov(CustomCog):
         await inter.edit_original_message(content=sentences[0])
 
     @tasks.loop()
-    async def markov_chain_update_loop(self) -> None:
+    async def markov_chain_update_loop(self) -> None:  # noqa: C901 - independent recovery for both training paths
         """Update the selected regular chain and rebuild its grouped chain daily."""
         generator = self.markov_generator
         if not get_settings().markov.enable_markov_training or not can_train(generator):
@@ -220,7 +220,7 @@ class Markov(CustomCog):
             else:
                 messages = await archive.store.messages()
                 updated = await asyncio.to_thread(generator.rebuild_chain, messages)
-        except Exception:
+        except Exception:  # noqa: BLE001 - grouped training must still run if regular training fails
             self.log_exception("Failed to update the Markov chain")
         else:
             if archive is None or updated:

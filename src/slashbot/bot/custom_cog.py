@@ -184,7 +184,7 @@ class CustomCog(Cog, Logger):
         """Refill the cache, logging rather than raising any failure."""
         try:
             await self._populate_markov_cache()
-        except Exception:
+        except Exception:  # noqa: BLE001 - isolate background refill failures from command handling
             self.log_exception("Failed to refill the markov sentence cache")
 
     def get_random_markov_sentence(

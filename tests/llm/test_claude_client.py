@@ -3,6 +3,7 @@ import pytest
 from slashbot.llm import LLM, LLMInput, TextInput
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_claude_generation() -> None:
     """Test that text generation works for the Claude client."""
@@ -19,6 +20,7 @@ async def test_claude_generation() -> None:
     assert response.message == confirmation_text
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_claude_count_tokens() -> None:
     """Tests whether the count tokens API is working."""

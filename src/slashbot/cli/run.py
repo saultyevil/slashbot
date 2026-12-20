@@ -86,7 +86,7 @@ class Slashbot:
             else:
                 bot.log_info("Bot reconnected")
 
-            bot.log_info("Available cogs: %s", sorted(list(bot.cogs.keys())))
+            bot.log_info("Available cogs: %s", sorted(bot.cogs))
 
         return on_ready
 

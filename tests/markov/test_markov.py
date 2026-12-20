@@ -25,7 +25,7 @@ def test_markov_generate(markov_model: MarkovTextGenerator) -> None:
     response = markov_model.generate_response()
     assert len(response) == 1
     response = markov_model.generate_response(2)
-    assert len(response) == 2
+    assert len(response) == 2  # noqa: PLR2004 - expected count from the literal test inputs
 
 
 CORPUS = [
@@ -60,15 +60,27 @@ def chain_file(tmp_path: Path) -> Path:
     ],
 )
 def test_clean(text: str, expected: str) -> None:
+    """Check how message text is cleaned.
+
+    Parameters
+    ----------
+    text : str
+        Input message.
+    expected : str
+        Expected cleaned text.
+
+    """
     assert clean(text) == expected
 
 
 def test_prepare_training_data() -> None:
+    """Join usable training messages."""
     data = ["hi there.", "what\nis this?", "/cmd", "no end", "@x y", ""]
     assert prepare_training_data(data) == "hi there.\nwhat\nis this?\nno end"
 
 
 def test_prepare_training_data_empty() -> None:
+    """Return empty text when all messages are filtered."""
     assert prepare_training_data(["", "/cmd"]) == ""
 
 
@@ -83,10 +95,12 @@ def test_grouped_training_preserves_each_message() -> None:
 
 
 def test_train_chain_no_data() -> None:
+    """Skip training without usable messages."""
     assert train_chain(["", "/cmd", "@a"]) is None
 
 
 def test_train_chain_state_size() -> None:
+    """Respect the requested chain state size."""
     chain = train_chain(CORPUS, state_size=1)
     assert chain is not None
     assert chain.state_size == 1
@@ -106,21 +120,45 @@ def test_save_and_load_chain(chain_file: Path) -> None:
     model = gen._model  # noqa: SLF001
     assert isinstance(model, OnTheFly)
     assert not model._model.chain.compiled  # noqa: SLF001
-    assert len(gen.generate_response(3)) == 3
+    assert len(gen.generate_response(3)) == 3  # noqa: PLR2004 - expected count from the literal test inputs
 
 
 def test_on_the_fly_missing_file(tmp_path: Path) -> None:
+    """Reject missing chain files.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Temporary directory.
+
+    """
     with pytest.raises(FileNotFoundError):
         OnTheFly(tmp_path / "missing.pickle")
 
 
 def test_on_the_fly_seed_word(chain_file: Path) -> None:
+    """Generate from an existing seed.
+
+    Parameters
+    ----------
+    chain_file : Path
+        Temporary Markov chain.
+
+    """
     sentence = OnTheFly(chain_file).generate("cat")
     assert isinstance(sentence, str)
     assert sentence
 
 
 def test_replace_chain_in_place(chain_file: Path) -> None:
+    """Replace the active chain in place.
+
+    Parameters
+    ----------
+    chain_file : Path
+        Temporary Markov chain.
+
+    """
     model = OnTheFly(chain_file)
     new_chain = train_chain(["zebras eat grass daily", "zebras drink water daily"])
     model.replace_chain(new_chain, compile_chain=False)
@@ -129,9 +167,17 @@ def test_replace_chain_in_place(chain_file: Path) -> None:
 
 
 def test_update_extends_chain_and_saves(chain_file: Path) -> None:
+    """Preserve old states when saving new training data.
+
+    Parameters
+    ----------
+    chain_file : Path
+        Temporary Markov chain.
+
+    """
     model = OnTheFly(chain_file)
     count = model.update(["zebras eat grass daily", "zebras drink water daily", "/cmd", "@x y"])
-    assert count == 2
+    assert count == 2  # noqa: PLR2004 - expected count from the literal test inputs
 
     # backup of the old chain, and the saved chain contains the new words
     assert chain_file.with_name("chain.pickle.bak").exists()
@@ -146,6 +192,14 @@ def test_update_extends_chain_and_saves(chain_file: Path) -> None:
 
 
 def test_update_nothing_to_learn(chain_file: Path) -> None:
+    """Leave the chain untouched without usable data.
+
+    Parameters
+    ----------
+    chain_file : Path
+        Temporary Markov chain.
+
+    """
     model = OnTheFly(chain_file)
     before = chain_file.read_bytes()
     assert model.update(["", "/cmd", "@x"]) == 0
@@ -174,7 +228,7 @@ def test_generator_update_chain(chain_file: Path, *, retain_uncompiled_chain: bo
     keeps_copy = compile_chain and retain_uncompiled_chain
     assert model._model.chain.compiled == compile_chain  # noqa: SLF001
     assert (model._uncompiled_chain is not None) == keeps_copy  # noqa: SLF001
-    assert gen.update_chain(["zebras eat grass daily", "zebras drink water daily"]) == 2
+    assert gen.update_chain(["zebras eat grass daily", "zebras drink water daily"]) == 2  # noqa: PLR2004 - expected count from the literal test inputs
     assert "zebras" in gen.generate_response(1, "zebras")[0]
     assert "cat" in gen.generate_response(1, "cat")[0]
     assert model._model.chain.compiled == compile_chain  # noqa: SLF001
@@ -184,6 +238,14 @@ def test_generator_update_chain(chain_file: Path, *, retain_uncompiled_chain: bo
 
 
 def test_generator_update_chain_pregen_raises(markov_model: MarkovTextGenerator) -> None:
+    """Reject updates to pregenerated sentences.
+
+    Parameters
+    ----------
+    markov_model : MarkovTextGenerator
+        Pregenerated model.
+
+    """
     with pytest.raises(TypeError):
         markov_model.update_chain(["hello world"])
 
@@ -219,10 +281,26 @@ def _message(msg_id: int, content: str, *, bot: bool = False) -> SimpleNamespace
 
 @pytest.fixture
 def training_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enable training for one test.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Temporary settings override.
+
+    """
     monkeypatch.setattr(get_settings().markov, "enable_markov_training", True, raising=False)
 
 
 def test_cog_update_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the configured daily training time.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Temporary settings override.
+
+    """
     settings = get_settings().cogs.markov
     monkeypatch.setattr(settings, "update_hour", 8)
     monkeypatch.setattr(settings, "update_minute", 42)
@@ -233,6 +311,14 @@ def test_cog_update_time(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.asyncio
 async def test_cog_listener_records_messages(training_enabled: None) -> None:  # noqa: ARG001
+    """Collect incoming messages for training.
+
+    Parameters
+    ----------
+    training_enabled : None
+        Fixture enabling training.
+
+    """
     cog = _fake_cog(None)
     listener = Markov.add_message_to_markov_training_sample
     await listener(cog, _message(1, "hello world"))
@@ -242,6 +328,16 @@ async def test_cog_listener_records_messages(training_enabled: None) -> None:  #
 
 @pytest.mark.asyncio
 async def test_cog_update_loop_trains_and_clears(chain_file: Path, training_enabled: None) -> None:  # noqa: ARG001
+    """Remove successfully trained samples.
+
+    Parameters
+    ----------
+    chain_file : Path
+        Temporary Markov chain.
+    training_enabled : None
+        Fixture enabling training.
+
+    """
     gen = MarkovTextGenerator(chain_file)
     cog = _fake_cog(gen)
     cog.markov_training_sample = {1: "zebras eat grass daily", 2: "zebras drink water daily", 3: "/cmd"}
@@ -255,8 +351,8 @@ async def test_cog_update_loop_trains_and_clears(chain_file: Path, training_enab
 @pytest.mark.asyncio
 async def test_cog_update_loop_rebuilds_grouped_chain(
     chain_file: Path,
-    training_enabled: None,
-    tmp_path: Path,  # noqa: ARG001
+    training_enabled: None,  # noqa: ARG001 - enable training via fixture
+    tmp_path: Path,
 ) -> None:
     """Rebuild groups from the archive so deletions are reflected."""
     from slashbot.cogs.message_archive.cog import MessageStore
@@ -294,8 +390,8 @@ async def test_cog_update_loop_rebuilds_grouped_chain(
 @pytest.mark.asyncio
 async def test_grouped_training_failure_does_not_block_regular_training(
     chain_file: Path,
-    training_enabled: None,
-    monkeypatch: pytest.MonkeyPatch,  # noqa: ARG001
+    training_enabled: None,  # noqa: ARG001 - enable training via fixture
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failure rebuilding the grouped chain does not discard regular training."""
     generator = MarkovTextGenerator(chain_file)
@@ -309,7 +405,8 @@ async def test_grouped_training_failure_does_not_block_regular_training(
         return ["zebras eat grass daily"]
 
     def fail(_messages: list[str]) -> int:
-        raise OSError("disk error")
+        msg = "disk error"
+        raise OSError(msg)
 
     monkeypatch.setattr(generator, "rebuild_grouped_chain", fail)
     cog.bot.get_cog = lambda _name: SimpleNamespace(
@@ -326,6 +423,14 @@ async def test_grouped_training_failure_does_not_block_regular_training(
 
 @pytest.mark.asyncio
 async def test_cog_update_loop_failure_keeps_samples(training_enabled: None) -> None:  # noqa: ARG001
+    """Retain samples when training fails.
+
+    Parameters
+    ----------
+    training_enabled : None
+        Fixture enabling training.
+
+    """
     gen = SimpleNamespace(
         type=MarkovGeneratorType.ON_THE_FLY, update_chain=lambda _s: (_ for _ in ()).throw(OSError("disk"))
     )
@@ -353,6 +458,14 @@ async def test_cog_update_loop_keeps_messages_received_during_training(training_
 
 @pytest.mark.asyncio
 async def test_cog_update_loop_no_generator(training_enabled: None) -> None:  # noqa: ARG001
+    """Skip updates without a generator.
+
+    Parameters
+    ----------
+    training_enabled : None
+        Fixture enabling training.
+
+    """
     cog = _fake_cog(None)
     cog.markov_training_sample = {1: "hello world"}
     await Markov.markov_chain_update_loop.coro(cog)
@@ -360,6 +473,14 @@ async def test_cog_update_loop_no_generator(training_enabled: None) -> None:  # 
 
 
 def test_cog_generate_sentences(chain_file: Path) -> None:
+    """Generate the requested number of sentences.
+
+    Parameters
+    ----------
+    chain_file : Path
+        Temporary Markov chain.
+
+    """
     assert Markov.generate_sentences(_fake_cog(None)) == []
     cog = _fake_cog(MarkovTextGenerator(chain_file))
     assert len(Markov.generate_sentences(cog, "cat", 2)) == 2  # noqa: PLR2004

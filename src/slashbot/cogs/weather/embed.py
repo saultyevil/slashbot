@@ -114,7 +114,7 @@ class WeatherEmbedBuilder:
         )
 
     @staticmethod
-    def current(
+    def current(  # noqa: PLR0913 - preserve the public weather embed interface
         location_display: str,
         current: CurrentWeather,
         daily: list[DailyForecast],
