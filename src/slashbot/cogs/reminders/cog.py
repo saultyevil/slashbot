@@ -1,6 +1,7 @@
 import datetime
 import re
 
+import aiohttp
 import dateparser
 import disnake
 from disnake.ext import commands, tasks
@@ -120,13 +121,6 @@ class Reminders(CustomCog):
         dt_now = datetime.datetime.now(tz=datetime.UTC)
         reminders = await self.db.get_all_reminders()
 
-        if not reminders:
-            return
-        if isinstance(reminders, ReminderSQL):
-            reminders = [reminders]
-        if len(reminders) == 0:
-            return
-
         sent = 0
         skipped = 0
         for reminder in reminders:
@@ -134,41 +128,55 @@ class Reminders(CustomCog):
             # convert the times back to UTC!!!! But we still need to make it
             # timezone aware.
             reminder_date = reminder.date.replace(tzinfo=datetime.UTC)
-            if reminder_date >= dt_now and not reminder.notified:
+            if reminder_date > dt_now:
                 skipped += 1
                 continue
 
             try:
-                user = await self.bot.fetch_user(reminder.user_id)
-            except disnake.NotFound:
-                self.log_error("User %s not found when trying to send reminder", reminder.user_id)
+                await self._send_reminder(reminder)
+            except (disnake.NotFound, disnake.Forbidden, TypeError):
+                self.log_exception("Cannot reach recipient or channel for reminder %s", reminder.id)
                 await self.db.mark_reminder_as_notified(reminder.id)
                 continue
-
-            embed = disnake.Embed(title=reminder.content, color=disnake.Color.default())
-            embed.set_thumbnail(url=user.display_avatar.url)
-            embed.set_footer(text=f"Reminder date: {reminder_date.strftime(r'%d/%m/%Y %H:%H:%S %Z')}")
-            message = f"{user.mention}"
-            if reminder.tagged_users:
-                message = f"{message}, {reminder.tagged_users}"
-
-            try:
-                channel = await self.bot.fetch_channel(reminder.channel_id)
-            except (disnake.NotFound, disnake.Forbidden):
-                self.log_error("Channel %s not found when trying to send reminder", reminder.channel_id)
-                await self.db.mark_reminder_as_notified(reminder.id)
+            except (disnake.HTTPException, aiohttp.ClientError, OSError):
+                self.log_exception("Will retry reminder %s next cycle", reminder.id)
                 continue
-
-            if not isinstance(channel, disnake.TextChannel | disnake.DMChannel):
-                self.log_error("Channel %s is not a text channel when trying to send reminder", channel.id)
-                await self.db.mark_reminder_as_notified(reminder.id)
-                continue
-
-            await channel.send(f"Here's your reminder, {message}", embed=embed)
             await self.db.mark_reminder_as_notified(reminder.id)
             sent += 1
 
         self.log_debug("Reminder cycle complete: checked=%d sent=%d skipped=%d", len(reminders), sent, skipped)
+
+    async def _send_reminder(self, reminder: ReminderSQL) -> None:
+        """Send one reminder to its original channel.
+
+        Parameters
+        ----------
+        reminder : ReminderSQL
+            Due reminder with a UTC timestamp.
+
+        Raises
+        ------
+        disnake.HTTPException
+            If Discord rejects the lookup or delivery.
+        aiohttp.ClientError, OSError
+            If a network operation fails.
+        TypeError
+            If the channel cannot receive messages.
+
+        """
+        user = await self.bot.fetch_user(reminder.user_id)
+        channel = await self.bot.fetch_channel(reminder.channel_id)
+        if not isinstance(channel, disnake.abc.Messageable):
+            msg = "Reminder channel cannot receive messages"
+            raise TypeError(msg)
+        embed = disnake.Embed(description=reminder.content, color=disnake.Color.default())
+        embed.set_thumbnail(url=user.display_avatar.url)
+        date = reminder.date.replace(tzinfo=datetime.UTC)
+        embed.set_footer(text=f"Reminder date: {date:%d/%m/%Y %H:%M:%S %Z}")
+        mentions = user.mention
+        if reminder.tagged_users:
+            mentions += f", {reminder.tagged_users}"
+        await channel.send(f"Here's your reminder, {mentions}", embed=embed)
 
     @check_reminders.error
     async def check_reminders_error(self, exception: BaseException) -> None:
@@ -192,7 +200,7 @@ class Reminders(CustomCog):
         ----------
         inter: disnake.ApplicationCommandInteraction
             The interaction object for the command.
-        when: float
+        when: str
             The time stamp for when to be reminded.
         reminder_content: str
             The reminder to set.
