@@ -408,21 +408,25 @@ class ChatBot(CustomCog):
         return previous_message
 
     async def _get_text_in_message(self, message: disnake.Message) -> TextInput:
-        """Extract text from a Discord message.
+        """Extract text, removing only a leading mention of this bot.
 
         Parameters
         ----------
         message : Message
-            The Discord message to inspect for image content.
+            The Discord message to read.
 
         Returns
         -------
         TextInput
-            An instance of a TextInput containing the text content of the
-            message.
+            Clean message text with any later mentions preserved.
 
         """
-        return TextInput(message.clean_content.replace(f"@{self.bot.user.display_name}", ""))
+        text = message.clean_content
+        user = self.bot.user
+        if message.content.startswith((user.mention, f"<@!{user.id}>")):
+            member = message.guild.me if message.guild else user
+            text = text.removeprefix(f"@{member.display_name}").lstrip()
+        return TextInput(text)
 
     async def _get_images_in_message(self, message: disnake.Message) -> list[ImageInput]:
         """Extract image attachments and embeds from a Discord message.

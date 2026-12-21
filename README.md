@@ -53,6 +53,8 @@ uncompiled chain from disk when needed.
 
 ## Chatbot replies
 
+The chatbot strips a single bot mention at the start of a message and keeps later mentions in the text.
+
 Chatbot replies run one at a time within each channel. Different channels can generate replies concurrently.
 
 ## Media feeds

@@ -28,12 +28,21 @@ def disable_chat_file_logging(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("nickname", "expected_bot_name"), [(None, "Slashbot"), ("Quiz Bot", "Quiz Bot")])
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("<@1> Are we still meeting?", "Are we still meeting?"),
+        ("Wow, **<@1>** has fallen behind in slopmaster", "Wow, **@{name}** has fallen behind in slopmaster"),
+        ("<@!1> hello <@1>", "hello @{name}"),
+        ("@SlashbotFan", "@SlashbotFan"),
+    ],
+)
 async def test_discord_message_prefix_reaches_model(
-    monkeypatch: pytest.MonkeyPatch, nickname: str | None, expected_bot_name: str
+    monkeypatch: pytest.MonkeyPatch, nickname: str | None, expected_bot_name: str, content: str, expected: str
 ) -> None:
     """Send the user's message prefix and the bot's display name to the model."""
     monkeypatch.setattr(get_settings().keys, "claude", "test-api-key")
-    bot = SimpleNamespace(db=None, user=SimpleNamespace(display_name="Slashbot"))
+    bot = SimpleNamespace(db=None, user=SimpleNamespace(display_name="Slashbot", id=1, mention="<@1>"))
     cog = ChatBot(cast("CustomInteractionBot", bot))
     cog.chats.model = model
     chat = cog.chats[1]
@@ -45,8 +54,8 @@ async def test_discord_message_prefix_reaches_model(
         guild=SimpleNamespace(me=SimpleNamespace(display_name=nickname)) if nickname is not None else None,
         author=SimpleNamespace(display_name="Alex Lee"),
         created_at=datetime(2026, 12, 12, 14, 5, tzinfo=UTC),
-        content="@Slashbot Are we still meeting?",
-        clean_content="@Slashbot Are we still meeting?",
+        content=content,
+        clean_content=content.replace("<@!1>", "<@1>").replace("<@1>", f"@{expected_bot_name}"),
         attachments=[],
         embeds=[],
         reference=None,
@@ -57,7 +66,7 @@ async def test_discord_message_prefix_reaches_model(
     generate.assert_awaited_once()
     (user_turn,) = generate.await_args.args[0]
     assert user_turn.role == InputRole.user
-    assert user_turn.text.text == "Alex Lee [Sat 12 Dec 2026 14:05:00 UTC]: Are we still meeting?"
+    assert user_turn.text.text == f"Alex Lee [Sat 12 Dec 2026 14:05:00 UTC]: {expected.format(name=expected_bot_name)}"
     assert chat.messages[1].text.text == "Yes."
     assert f'Your Discord display name in this conversation is "{expected_bot_name}".' in chat.llm.system_prompt
 
@@ -128,7 +137,7 @@ async def test_generation_is_serial_per_channel(monkeypatch: pytest.MonkeyPatch)
 
     """
     monkeypatch.setattr(get_settings().keys, "claude", "test-api-key")
-    bot = SimpleNamespace(db=None, user=SimpleNamespace(display_name="Slashbot"))
+    bot = SimpleNamespace(db=None, user=SimpleNamespace(display_name="Slashbot", id=1, mention="<@1>"))
     cog = ChatBot(cast("CustomInteractionBot", bot))
     cog.chats.model = model
     started = asyncio.Event()
