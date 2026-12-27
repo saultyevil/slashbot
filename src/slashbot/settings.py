@@ -56,6 +56,10 @@ class ChatBotCogSettings(BaseCogSettings):
         Name of the default chat model to use.
     default_chat_prompt : str
         Default prompt for chat.
+    summary_model : str
+        Supported LLM used to summarise channel conversations.
+    slop_generator_model : str
+        Supported LLM used by the slop generator.
     response_rate_limit : int
         Maximum responses to a user allowed per interval.
     rate_limit_interval : int
@@ -78,6 +82,8 @@ class ChatBotCogSettings(BaseCogSettings):
     model_temperature: float
     default_model: str
     default_chat_prompt: str
+    summary_model: str = "claude-haiku-5-5"
+    slop_generator_model: str = "claude-haiku-5-5"
     response_rate_limit: int
     rate_limit_interval: int
     prefer_image_urls: bool

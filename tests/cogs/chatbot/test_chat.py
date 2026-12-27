@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from slashbot.bot.custom_bot import CustomInteractionBot
 
 MESSAGES_PER_TURN = 2
-model = "claude-haiku-4-5"
+model = "claude-haiku-5-5"
 
 
 @pytest.fixture(autouse=True)

@@ -276,7 +276,7 @@ class Chat(Logger):
         message_timestamp: datetime.datetime | None = None,
         bot_display_name: str | None = None,
     ) -> LLMResponse:
-        """Respond to a message.
+        """Respond to a message and retain the visible reply in chat history.
 
         Parameters
         ----------
@@ -328,7 +328,7 @@ class Chat(Logger):
         self.messages.tokens = starting_tokens
         assistant_content = LLMInput(text=TextInput(response.message), role=InputRole.assistant)
         self.messages.append_message(messages[-1], response.input_tokens - starting_tokens - (llm.prompt_tokens or 0))
-        self.messages.append_message(assistant_content, response.output_tokens)
+        self.messages.append_message(assistant_content, response.history_output_tokens)
         await self.shrink_messages_to_token_window()
 
         return response
@@ -339,14 +339,14 @@ class Chat(Logger):
         Parameters
         ----------
         response : LLMResponse
-            The generated summary and token usage.
+            The generated summary and token usage for its visible text.
 
         """
         command = "/summarise_channel"
         # Budget one token per ASCII character for the command without another API call.
         self.messages.append_message(LLMInput(TextInput(command)), len(command))
         self.messages.append_message(
-            LLMInput(TextInput(response.message), role=InputRole.assistant), response.output_tokens
+            LLMInput(TextInput(response.message), role=InputRole.assistant), response.history_output_tokens
         )
         await self.shrink_messages_to_token_window()
 

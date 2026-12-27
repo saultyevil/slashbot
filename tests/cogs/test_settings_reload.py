@@ -229,6 +229,9 @@ async def test_reload_switches_markov_model_and_keeps_it_on_failure(config_path:
 @pytest.mark.asyncio
 async def test_reload_updates_live_consumers_and_retains_startup_fields(config_path: Path) -> None:
     """Apply a mixed edit while keeping the original snapshot readable."""
+    config = config_path.read_text(encoding="utf-8")
+    config_without_models = re.sub(r"^(?:summary_model|slop_generator_model)\s*=.*\n", "", config, flags=re.MULTILINE)
+    config_path.write_text(config_without_models, encoding="utf-8")
     active = get_settings()
     assert active.config_file == str(config_path.resolve())
     assert active is get_settings()
@@ -237,6 +240,14 @@ async def test_reload_updates_live_consumers_and_retains_startup_fields(config_p
     message = "four five"
     assert len(await send_message_to_channel(message, interaction, dont_tag_user=True)) == 1
 
+    assert active.cogs.chatbot.summary_model == active.cogs.chatbot.slop_generator_model == "claude-haiku-5-5"
+    config_path.write_text(
+        config_without_models.replace(
+            "[cogs.chatbot]\n",
+            '[cogs.chatbot]\nsummary_model = "gemini-3.5-flash-lite"\nslop_generator_model = "claude-sonnet-5-6"\n',
+        ),
+        encoding="utf-8",
+    )
     candidate = Settings.from_toml(config_path)
     max_chars = 5
     candidate.discord.max_chars = max_chars
@@ -266,6 +277,8 @@ async def test_reload_updates_live_consumers_and_retains_startup_fields(config_p
     assert updated.discord.max_chars == max_chars
     assert active.discord.max_chars != updated.discord.max_chars
     assert updated.cogs.chatbot.enabled == active.cogs.chatbot.enabled
+    assert updated.cogs.chatbot.summary_model == "gemini-3.5-flash-lite"
+    assert updated.cogs.chatbot.slop_generator_model == "claude-sonnet-5-6"
     assert updated.cogs.reminders == active.cogs.reminders
     assert updated.files.database == active.files.database
     assert updated.keys == active.keys

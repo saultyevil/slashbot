@@ -23,7 +23,7 @@ class ClaudeClient(AbstractClient):
 
     ## class variables
 
-    VISION_MODELS = ("claude-haiku-4-5", "claude-haiku-5-5", "claude-sonnet-5", "claude-sonnet-5-5")
+    VISION_MODELS = ("claude-haiku-5-5", "claude-sonnet-5-6")
     SEARCH_MODELS = ()
     AUDIO_MODELS = ()
     VIDEO_MODELS = ()
@@ -138,7 +138,7 @@ class ClaudeClient(AbstractClient):
         content: dict | list[dict],
         system_prompt: str | None = None,
     ) -> LLMResponse:
-        """Send a request to the uderlying API client.
+        """Send a request with the model's supported thinking configuration.
 
         Parameters
         ----------
@@ -154,16 +154,23 @@ class ClaudeClient(AbstractClient):
         LLMResponse
             The response returned from the API client.
 
+        Raises
+        ------
+        LLMGenerationFailureError
+            If the request fails or the provider returns no text.
+
         """
         request_started = time.perf_counter()
         content_count = len(content) if isinstance(content, list) else 1
         self.log_debug("Sending Claude request: model=%s messages=%d", model, content_count)
 
+        adaptive_thinking = model == "claude-sonnet-5-6"
         try:
             response = await self._client.messages.create(
                 model=model,
                 messages=content,  # type: ignore
-                thinking={"type": "disabled"},
+                thinking={"type": "adaptive"} if adaptive_thinking else {"type": "disabled"},
+                output_config={"effort": "low"} if adaptive_thinking else Omit(),
                 max_tokens=get_settings().cogs.chatbot.max_output_tokens,
                 system=system_prompt if system_prompt else Omit(),
             )
@@ -177,10 +184,10 @@ class ClaudeClient(AbstractClient):
             self.log_error("Claude returned no content for model %s: %s", model, response)
             raise LLMGenerationFailureError(error_message)
 
-        text_response = next(
-            (block for block in response.content if isinstance(block, anthropic.types.TextBlock)), None
+        text_response = "".join(
+            block.text for block in response.content if isinstance(block, anthropic.types.TextBlock)
         )
-        if not text_response:
+        if not text_response.strip():
             error_message = "A text response was not generated"
             self.log_warning("Claude returned no text content for model %s", model)
             raise LLMGenerationFailureError(error_message)
@@ -193,12 +200,15 @@ class ClaudeClient(AbstractClient):
             response.usage.output_tokens,
         )
 
+        # The SDK may expose the provider's token breakdown as an extra field.
+        output_details = response.usage.model_dump().get("output_tokens_details") or {}
         return LLMResponse(
-            message=text_response.text,
+            message=text_response,
             tokens_used=response.usage.input_tokens + response.usage.output_tokens,
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
             _original_response=response,
+            reasoning_tokens=output_details.get("thinking_tokens") or 0,
         )
 
     ## public interface

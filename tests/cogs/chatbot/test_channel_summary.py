@@ -27,6 +27,7 @@ LATE_TIMESTAMP = datetime(2026, 12, 1, 15, tzinfo=UTC)
 def channel(monkeypatch: pytest.MonkeyPatch) -> Channel:
     """Create a channel with a dummy API key."""
     monkeypatch.setattr(get_settings().keys, "claude", "test-api-key")
+    monkeypatch.setattr(get_settings().cogs.chatbot, "summary_model", "claude-haiku-5-5")
     return Channel("1", "claude-haiku-5-5")
 
 
@@ -38,7 +39,9 @@ async def test_summary_sends_chat_prompt_and_ordered_transcript(
     recorded_messages = 2
     monkeypatch.setattr(get_settings().cogs.chatbot, "channel_token_window_size", TEST_WINDOW_SIZE)
     count = AsyncMock(return_value=20)
-    recap = LLMResponse(message="They're shipping it.", tokens_used=300, input_tokens=295, output_tokens=5)
+    recap = LLMResponse(
+        message="They're shipping it.", tokens_used=300, input_tokens=290, output_tokens=10, reasoning_tokens=5
+    )
     generate = AsyncMock(return_value=recap)
     monkeypatch.setattr(channel.llm, "count_tokens", count)
     monkeypatch.setattr(channel.llm, "generate_response", generate)
@@ -98,7 +101,7 @@ async def test_summary_sends_chat_prompt_and_ordered_transcript(
     assert command.text.text == "/summarise_channel"
     assert summary.role == InputRole.assistant
     assert summary.text.text == recap.message
-    assert summary.tokens == recap.output_tokens
+    assert summary.tokens == recap.output_tokens - recap.reasoning_tokens
     assert follow_up.text.text.endswith("What did we decide?")
 
 

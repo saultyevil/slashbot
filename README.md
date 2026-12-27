@@ -57,7 +57,12 @@ The chatbot strips a single bot mention at the start of a message and keeps late
 
 Chatbot replies run one at a time within each channel. Different channels can generate replies concurrently.
 
-`/summarise_channel` adds its recap to the channel's chatbot history so follow-up replies can use it.
+Set `summary_model` and `slop_generator_model` under `[cogs.chatbot]` in `bot-config.toml` to select the models for
+`/summarise_channel` and `/slop_generator`. Both default to `claude-haiku-5-5` and pick up configuration changes on
+the next invocation. Each command requires an API key for its configured provider.
+
+`/summarise_channel` adds its recap to the channel's chatbot history so follow-up replies can use it. Claude Sonnet
+5.6 is available for regular replies via `/set_chat_model`.
 
 ## Media feeds
 

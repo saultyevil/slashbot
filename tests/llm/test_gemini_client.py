@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import pytest
@@ -152,27 +152,33 @@ async def test_gemini_limits_videos_and_reports_total_usage(
 
 
 @pytest.mark.asyncio
-async def test_summary_uses_selected_chat_model_without_search(
+async def test_summary_uses_configured_model_with_gemini_transcript_counting(
     gemini_requests: list[tuple[str, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Switch summary generation to Gemini and preserve the buffered transcript."""
+    """Apply summary model changes to an existing channel with a Gemini-counted transcript."""
     monkeypatch.setattr(get_settings().keys, "claude", "test-key")
-    channel = Channel("1", CLAUDE_MODEL)
-    monkeypatch.setattr(channel.llm, "count_tokens", AsyncMock(return_value=5))
+    channel = Channel("1", GEMINI_MODEL)
     await channel.append_message(1, author="Alex", timestamp=datetime.now(UTC), text="Retained message.")
     cog = object.__new__(ChatBot)
     cog.chats = Chats(CLAUDE_MODEL, "Plain voice.")
     cog.chats[channel.channel_id].set_model(GEMINI_MODEL)
 
-    reply = await cog._get_assitant_channel_summary(channel)  # noqa: SLF001
+    recap = LLMResponse("The answer.", tokens_used=45, input_tokens=40, output_tokens=5)
+    with patch.object(LLM, "generate_response", autospec=True, return_value=recap) as generate:
+        for model in ("claude-haiku-5-5", "claude-sonnet-5-6", GEMINI_MODEL):
+            monkeypatch.setattr(get_settings().cogs.chatbot, "summary_model", model)
+            reply = await cog._get_assitant_channel_summary(channel)  # noqa: SLF001
 
-    path, body = gemini_requests[-1]
-    assert path.endswith(f"/{GEMINI_MODEL}:generateContent")
-    assert "tools" not in body
-    transcript = json.loads(body["contents"][0]["parts"][0]["text"])
-    assert transcript["transcript"][0]["text"] == "Retained message."
-    assert transcript["chat_prompt"] == "Plain voice."
-    assert reply.message == "The answer."
+            summary_llm, payload = generate.await_args.args
+            assert summary_llm.model == model
+            assert summary_llm.system_prompt == channel.system_prompt
+            transcript = json.loads(payload.text.text)
+            assert transcript["transcript"][0]["text"] == "Retained message."
+            assert transcript["chat_prompt"] == "Plain voice."
+            assert reply is recap
+
+    ((path, _),) = gemini_requests
+    assert path.endswith(f"/{GEMINI_MODEL}:countTokens")
 
 
 @pytest.mark.asyncio

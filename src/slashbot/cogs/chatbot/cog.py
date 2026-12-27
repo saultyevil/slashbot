@@ -314,8 +314,8 @@ class ChatBot(CustomCog):
         async with chat.generation_lock:
             history = chat.messages.messages
             try:
-                response = await channel.summarise(chat.prompt, model=chat.model)
-            except LLMGenerationFailureError as exc:
+                response = await channel.summarise(chat.prompt)
+            except (ValueError, LLMGenerationFailureError) as exc:
                 self.log_warning("Channel summary generation failed: channel=%s error=%s", channel.channel_id, exc)
                 return LLMResponse(
                     "Failed to generate a channel summary", tokens_used=0, input_tokens=0, output_tokens=0
@@ -509,7 +509,16 @@ class ChatBot(CustomCog):
         inter: disnake.ApplicationCommandInteraction,
         topic: str | None = commands.Param(default=None, description="What the slop should be about"),
     ) -> None:
-        """Generate deliberately verbose prose using the channel's current chat model."""
+        """Generate deliberately verbose prose using the configured slop model.
+
+        Parameters
+        ----------
+        inter : disnake.ApplicationCommandInteraction
+            The slash command interaction.
+        topic : str | None
+            The optional topic for the generated prose.
+
+        """
         await inter.response.defer()
         try:
             system_prompt = await asyncio.to_thread(load_prompt, _SLOP_PROMPT_PATH)
@@ -517,20 +526,23 @@ class ChatBot(CustomCog):
             await inter.edit_original_response(content="Couldn't load the slop prompt. Try again later.")
             return
 
-        llm = LLM("claude-haiku-5-5", system_prompt=system_prompt.prompt, allow_web_search=False)
+        settings = get_settings()
         topic = topic.strip() if topic else None
         prompt = "Write a fresh slop message."
         if topic:
             prompt += f"\nTopic: {topic}"
         try:
+            llm = LLM(
+                settings.cogs.chatbot.slop_generator_model, system_prompt=system_prompt.prompt, allow_web_search=False
+            )
             response = await llm.generate_response(LLMInput(TextInput(prompt)))
-        except LLMGenerationFailureError as exc:
+        except (ValueError, LLMGenerationFailureError) as exc:
             self.log_warning("Slop generation failed: %s", exc)
             message = ""
         else:
             message = response.message.strip()
 
-        max_chars = min(get_settings().discord.max_chars, 2000)
+        max_chars = min(settings.discord.max_chars, 2000)
         if len(message) > max_chars:
             message = shorten(message, width=max_chars, placeholder="…")
         await inter.edit_original_response(
@@ -642,13 +654,13 @@ class ChatBot(CustomCog):
         matches = sorted((name for name in self._available_prompts if query in name.casefold()), key=str.casefold)
         return matches[:_MAX_PROMPT_CHOICES]
 
-    @slash_command_with_cooldown(name="set_chat_model", description="Set the LLM for chat, channel summaries, and slop")
+    @slash_command_with_cooldown(name="set_chat_model", description="Set the LLM for regular chat replies")
     async def set_chat_model(
         self,
         inter: disnake.ApplicationCommandInteraction,
         model_name: str = commands.Param(choices=Chats.SUPPORTED_MODELS, description="The model to use"),
     ) -> None:
-        """Switch the channel's AI model for chat, summaries, and slop.
+        """Switch the channel's AI model for regular chat replies.
 
         Parameters
         ----------

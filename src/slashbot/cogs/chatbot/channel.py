@@ -95,15 +95,13 @@ class Channel(Logger):
         self._tokens += tokens
         self.shrink_messages_to_token_window()
 
-    async def summarise(self, chat_prompt: str = "", *, model: str | None = None) -> LLMResponse:
-        """Summarise recent messages in the channel's current chat voice.
+    async def summarise(self, chat_prompt: str = "") -> LLMResponse:
+        """Summarise recent messages with the configured model in the channel's chat voice.
 
         Parameters
         ----------
         chat_prompt : str
             The regular chat prompt that guides the summary's voice.
-        model : str | None
-            The active chat model, defaulting to the transcript model.
 
         Returns
         -------
@@ -114,10 +112,13 @@ class Channel(Logger):
         ------
         LLMGenerationFailureError
             If the model fails to generate a summary.
+        ValueError
+            If the configured summary model is unsupported.
 
         """
-        # Use one tokenizer for retention so switching models preserves the counted transcript.
-        if model is None or model == self.model:
+        # Keep the transcript tokenizer stable as the configured summary model changes.
+        model = get_settings().cogs.chatbot.summary_model.strip()
+        if model == self.model:
             self._summary_llm = self.llm
         elif model != self._summary_llm.model:
             self._summary_llm = LLM(model, system_prompt=self.system_prompt, allow_web_search=False)

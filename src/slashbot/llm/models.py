@@ -163,6 +163,19 @@ class LLMResponse:
     input_tokens: int
     output_tokens: int
     _original_response: Any = field(default=None, repr=False, compare=False)
+    reasoning_tokens: int = field(default=0, kw_only=True)
+
+    @property
+    def history_output_tokens(self) -> int:
+        """Get the token budget for storing visible response text.
+
+        Returns
+        -------
+        int
+            Output tokens excluding reasoning tokens reported by the provider.
+
+        """
+        return max(0, self.output_tokens - self.reasoning_tokens)
 
 
 class LLMGenerationFailureError(Exception):
