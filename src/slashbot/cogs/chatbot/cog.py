@@ -654,13 +654,18 @@ class ChatBot(CustomCog):
         matches = sorted((name for name in self._available_prompts if query in name.casefold()), key=str.casefold)
         return matches[:_MAX_PROMPT_CHOICES]
 
-    @slash_command_with_cooldown(name="set_chat_model", description="Set the LLM for regular chat replies")
+    @slash_command_with_cooldown(
+        name="set_chat_model",
+        description="Set the LLM for regular chat replies",
+        contexts=disnake.InteractionContextTypes(guild=True),
+        default_member_permissions=disnake.Permissions(administrator=True),
+    )
     async def set_chat_model(
         self,
         inter: disnake.ApplicationCommandInteraction,
         model_name: str = commands.Param(choices=Chats.SUPPORTED_MODELS, description="The model to use"),
     ) -> None:
-        """Switch the channel's AI model for regular chat replies.
+        """Let server administrators switch the channel's model for regular chat replies.
 
         Parameters
         ----------
@@ -671,6 +676,10 @@ class ChatBot(CustomCog):
             SUPPORTED_MODELS.
 
         """
+        if inter.guild_id is None or not inter.permissions.administrator:
+            await inter.response.send_message("Only server administrators can change the chat model.", ephemeral=True)
+            return
+
         await inter.response.defer(ephemeral=True)
         chat = self.chats[inter.channel.id]
         original_model = chat.model

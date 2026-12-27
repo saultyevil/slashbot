@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock
 
 import pytest
+from disnake import Permissions
 
 from slashbot.cogs.chatbot.chat import Chat
 from slashbot.cogs.chatbot.cog import ChatBot
@@ -24,6 +25,59 @@ model = "claude-haiku-5-5"
 def disable_chat_file_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     """Prevent chat tests from writing transcript files."""
     monkeypatch.setattr(Chat, "_write_chat_log", AsyncMock())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("guild_id", "administrator", "allowed"), [(1, True, True), (1, False, False), (None, True, False)]
+)
+async def test_set_chat_model_requires_server_administrator(
+    monkeypatch: pytest.MonkeyPatch, guild_id: int | None, *, administrator: bool, allowed: bool
+) -> None:
+    """Require the Administrator permission even if Discord dispatches the command.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Supply a dummy Anthropic API key.
+    guild_id : int | None
+        The server ID, or None for a direct message.
+    administrator : bool
+        Whether Discord reports the Administrator permission for the caller.
+    allowed : bool
+        Whether the model change should succeed.
+
+    """
+    monkeypatch.setattr(get_settings().keys, "claude", "test-api-key")
+    cog = ChatBot(cast("CustomInteractionBot", SimpleNamespace(db=None)))
+    cog.chats.model = model
+    command = ChatBot.set_chat_model
+    assert command.body.default_member_permissions == Permissions(administrator=True)
+    assert command.body.contexts.guild
+    assert not command.body.contexts.bot_dm
+    assert not command.body.contexts.private_channel
+
+    inter = SimpleNamespace(
+        guild_id=guild_id,
+        permissions=Permissions(administrator=administrator, manage_guild=True),
+        author=SimpleNamespace(display_name="Alex"),
+        channel=SimpleNamespace(id=1),
+        response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+        edit_original_response=AsyncMock(),
+    )
+    new_model = "claude-sonnet-5-6"
+    await command.callback(cog, inter, new_model)
+
+    if allowed:
+        assert cog.chats[1].model == new_model
+        inter.response.defer.assert_awaited_once_with(ephemeral=True)
+        inter.edit_original_response.assert_awaited_once()
+    else:
+        assert len(cog.chats) == 0
+        inter.response.send_message.assert_awaited_once_with(
+            "Only server administrators can change the chat model.", ephemeral=True
+        )
+        inter.response.defer.assert_not_awaited()
 
 
 @pytest.mark.asyncio

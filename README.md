@@ -62,7 +62,7 @@ Set `summary_model` and `slop_generator_model` under `[cogs.chatbot]` in `bot-co
 the next invocation. Each command requires an API key for its configured provider.
 
 `/summarise_channel` adds its recap to the channel's chatbot history so follow-up replies can use it. Claude Sonnet
-5.6 is available for regular replies via `/set_chat_model`.
+5.6 is available for regular replies via `/set_chat_model`, which requires the Discord Administrator permission.
 
 ## Media feeds
 
