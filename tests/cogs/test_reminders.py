@@ -10,6 +10,65 @@ from slashbot.database import DatabaseSQL, ReminderSQL
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("content", "description", "links"),
+    [
+        ("https://youtu.be/video?t=30", None, ["https://youtu.be/video?t=30"]),
+        (
+            "Watch this video\nhttps://www.youtube.com/watch?v=video&t=30",
+            "Watch this video",
+            ["https://www.youtube.com/watch?v=video&t=30"],
+        ),
+        (
+            "[Read the article](https://example.com/Article_(topic)) and review https://example.com/image.png.",
+            "Read the article and review.",
+            ["https://example.com/Article_(topic)", "https://example.com/image.png"],
+        ),
+        (
+            "<https://example.com/no-preview> `run https://example.com/code` ||https://example.com/spoiler||",
+            "<https://example.com/no-preview> `run https://example.com/code` ||https://example.com/spoiler||",
+            [],
+        ),
+        (
+            "https://example.com/?q=@everyone\nhttps://example.com/?q=@everyone",
+            None,
+            ["https://example.com/?q=@everyone"],
+        ),
+    ],
+)
+async def test_deliver_reminder_preview_links(content: str, description: str | None, links: list[str]) -> None:
+    """Send preview links in the message content while preserving the reminder card and mentions.
+
+    Parameters
+    ----------
+    content : str
+        Stored reminder text.
+    description : str or None
+        Expected description in the reminder embed.
+    links : list[str]
+        Expected URLs in the message content.
+
+    """
+    cog = object.__new__(Reminders)
+    cog.bot = Mock(spec=disnake.Client)
+    cog.bot.get_user.return_value = Mock(mention="<@1>", display_avatar=Mock(url="https://example.com/avatar.png"))
+    channel = cog.bot.get_channel.return_value = Mock(spec=disnake.TextChannel)
+    due = datetime.datetime(2025, 1, 1, 12, 34, tzinfo=datetime.UTC)
+    reminder = ReminderSQL(user_id=1, channel_id=2, date=due, content=content, tagged_users="<@3>, <@&4>")
+
+    await cog._send_reminder(reminder)  # noqa: SLF001 - Inspect the reminder delivery payload.
+
+    channel.send.assert_awaited_once()
+    sent = channel.send.await_args
+    assert sent.args[0].splitlines() == ["Here's your reminder, <@1>, <@3>, <@&4>", *links]
+    assert sent.kwargs["allowed_mentions"].to_dict()["parse"] == ["users", "roles"]
+    embed = sent.kwargs["embed"]
+    assert embed.description == description
+    assert embed.thumbnail.url == "https://example.com/avatar.png"
+    assert "12:34:00 UTC" in embed.footer.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("error", "permanent"), [(TimeoutError(), False), (disnake.Forbidden(Mock(status=403), "denied"), True)]
 )
 async def test_delivery_continues_after_failure(error: Exception, *, permanent: bool) -> None:
