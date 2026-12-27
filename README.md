@@ -57,6 +57,8 @@ The chatbot strips a single bot mention at the start of a message and keeps late
 
 Chatbot replies run one at a time within each channel. Different channels can generate replies concurrently.
 
+`/summarise_channel` adds its recap to the channel's chatbot history so follow-up replies can use it.
+
 ## Media feeds
 
 Letterboxd and Backloggd feed requests have a 15-second deadline per account. If a request fails, Slashbot logs the

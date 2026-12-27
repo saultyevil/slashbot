@@ -333,6 +333,23 @@ class Chat(Logger):
 
         return response
 
+    async def record_summary(self, response: LLMResponse) -> None:
+        """Record a channel summary as a complete turn under the generation lock.
+
+        Parameters
+        ----------
+        response : LLMResponse
+            The generated summary and token usage.
+
+        """
+        command = "/summarise_channel"
+        # Budget one token per ASCII character for the command without another API call.
+        self.messages.append_message(LLMInput(TextInput(command)), len(command))
+        self.messages.append_message(
+            LLMInput(TextInput(response.message), role=InputRole.assistant), response.output_tokens
+        )
+        await self.shrink_messages_to_token_window()
+
     def clear_messages(self) -> None:
         """Reset a conversation back to the start."""
         self.messages.clear()

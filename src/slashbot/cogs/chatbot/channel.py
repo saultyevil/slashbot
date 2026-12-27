@@ -6,7 +6,6 @@ from typing import Any
 
 from slashbot.llm import (
     LLM,
-    LLMGenerationFailureError,
     LLMInput,
     LLMResponse,
     TextInput,
@@ -97,7 +96,26 @@ class Channel(Logger):
         self.shrink_messages_to_token_window()
 
     async def summarise(self, chat_prompt: str = "", *, model: str | None = None) -> LLMResponse:
-        """Summarise recent messages in the channel's current chat voice."""
+        """Summarise recent messages in the channel's current chat voice.
+
+        Parameters
+        ----------
+        chat_prompt : str
+            The regular chat prompt that guides the summary's voice.
+        model : str | None
+            The active chat model, defaulting to the transcript model.
+
+        Returns
+        -------
+        LLMResponse
+            The generated summary and token usage.
+
+        Raises
+        ------
+        LLMGenerationFailureError
+            If the model fails to generate a summary.
+
+        """
         # Use one tokenizer for retention so switching models preserves the counted transcript.
         if model is None or model == self.model:
             self._summary_llm = self.llm
@@ -106,13 +124,7 @@ class Channel(Logger):
 
         transcript = [message.entry for message in self.messages]
         payload = json.dumps({"chat_prompt": chat_prompt, "transcript": transcript}, ensure_ascii=False)
-        try:
-            response = await self._summary_llm.generate_response(LLMInput(TextInput(payload)))
-        except LLMGenerationFailureError as exc:
-            self.log_warning("Channel summary generation failed: messages=%d error=%s", len(transcript), exc)
-            return LLMResponse(
-                message="Failed to generate a channel summary", tokens_used=0, input_tokens=0, output_tokens=0
-            )
+        response = await self._summary_llm.generate_response(LLMInput(TextInput(payload)))
 
         self.log_debug("Channel summary generated: messages=%d", len(transcript))
         return response

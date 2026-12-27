@@ -297,7 +297,7 @@ class ChatBot(CustomCog):
 
     @profile
     async def _get_assitant_channel_summary(self, channel: Channel) -> LLMResponse:
-        """Generate a channel summary.
+        """Generate a channel summary and record it in the regular chat history.
 
         Parameters
         ----------
@@ -307,13 +307,23 @@ class ChatBot(CustomCog):
         Returns
         -------
         LLMResponse
-            The generated response containing the summary.
+            The channel summary or a failure message for Discord.
 
         """
         chat = self.chats[channel.channel_id]
-        response = await channel.summarise(chat.prompt, model=chat.model)
+        async with chat.generation_lock:
+            history = chat.messages.messages
+            try:
+                response = await channel.summarise(chat.prompt, model=chat.model)
+            except LLMGenerationFailureError as exc:
+                self.log_warning("Channel summary generation failed: channel=%s error=%s", channel.channel_id, exc)
+                return LLMResponse(
+                    "Failed to generate a channel summary", tokens_used=0, input_tokens=0, output_tokens=0
+                )
 
-        return response
+            if response.message.strip() and history is chat.messages.messages:
+                await chat.record_summary(response)
+            return response
 
     @profile
     async def _get_assistant_response(self, message: disnake.Message) -> LLMResponse:
@@ -537,7 +547,7 @@ class ChatBot(CustomCog):
     )
     @profile
     async def summarise_channel(self, inter: disnake.ApplicationCommandInteraction) -> None:
-        """Summarise the recent channel conversation using the current LLM.
+        """Summarise the channel and add the recap to its regular chat history.
 
         Parameters
         ----------
