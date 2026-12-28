@@ -14,8 +14,10 @@ required API keys in `.env`, build and launch Slashbot:
 docker compose up --build
 ```
 
-Set `on_the_fly = false` under `[markov]` to use the pre-generated bank. You can switch modes by saving this setting
-while Slashbot is running.
+Set `on_the_fly = false` under `[markov]` to use the pre-generated bank at `data/markov/markov-sentences.json`.
+If the selected chain or bank is missing at startup, Slashbot logs a warning and starts. Markov replies explain
+that the data file is missing. Restore the file and restart Slashbot to resume sentence generation in the selected mode.
+You can switch modes by saving this setting while Slashbot is running.
 Slashbot keeps using the current model while it loads the replacement, and keeps it if loading fails. A process
 launched with `--on-the-fly-markov` or Docker's `MARKOV_ON_THE_FLY=true` stays in on-the-fly mode until restart.
 

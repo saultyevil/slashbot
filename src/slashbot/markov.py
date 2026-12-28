@@ -360,6 +360,7 @@ class MarkovTextGenerator(Logger):
         *,
         compile_chain: bool = False,
         retain_uncompiled_chain: bool = True,
+        allow_missing: bool = False,
         **kwargs: dict[Any, Any],
     ) -> None:
         """Initialise the generator with the selected Markov data.
@@ -372,8 +373,17 @@ class MarkovTextGenerator(Logger):
             Compile the on-the-fly chain for generation. Defaults to False.
         retain_uncompiled_chain : bool
             Keep a training copy in memory when compiling an on-the-fly chain.
+        allow_missing : bool
+            Generate an error message if the data file is missing.
         kwargs : dict[Any, Any]
             Additional keyword arguments to pass.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the data file is missing and allow_missing is False.
+        TypeError
+            If the data file extension is unsupported.
 
         """
         super().__init__(*kwargs, prepend_msg="[MarkovTextGenerator]")
@@ -383,9 +393,18 @@ class MarkovTextGenerator(Logger):
             raise TypeError(exc_msg)
 
         self.type = MarkovGeneratorType.UNKNOWN
-        self._model = self._load_markov_data(
-            markov_data, compile_chain=compile_chain, retain_uncompiled_chain=retain_uncompiled_chain
-        )
+        self._model: Pregen | OnTheFly | None
+        try:
+            self._model = self._load_markov_data(
+                markov_data, compile_chain=compile_chain, retain_uncompiled_chain=retain_uncompiled_chain
+            )
+        except FileNotFoundError:
+            if not allow_missing:
+                raise
+            self._model = None
+            self.log_warning("Markov data file is missing: %s", markov_data)
+            return
+        self.type = MarkovGeneratorType.ON_THE_FLY if isinstance(self._model, OnTheFly) else MarkovGeneratorType.PREGEN
         self.log_info("MarkovTextGenerator type %s loaded using %s", self.type, markov_data.resolve())
 
     # Private API --------------------------------------------------------------
@@ -413,10 +432,9 @@ class MarkovTextGenerator(Logger):
             The model used to generate replies.
 
         """
-        self.type = MarkovGeneratorType.PREGEN if markov_data.suffix == ".json" else MarkovGeneratorType.ON_THE_FLY
         return (
             self._load_markov_bank(markov_data)
-            if self.type == MarkovGeneratorType.PREGEN
+            if markov_data.suffix == ".json"
             else OnTheFly(markov_data, compile_chain=compile_chain, retain_uncompiled_chain=retain_uncompiled_chain)
         )
 
@@ -456,7 +474,7 @@ class MarkovTextGenerator(Logger):
         return self._model.rebuild(messages)
 
     def generate_response(self, amount: int = 1, seed_word: str | None = None) -> list[str]:
-        """Generate a response from the Markov chain.
+        """Generate sentences or report that the Markov data is missing.
 
         Parameters
         ----------
@@ -468,8 +486,10 @@ class MarkovTextGenerator(Logger):
 
         Returns
         -------
-        str
-            The generated response.
+        list[str]
+            The generated sentences, or an error message for each requested sentence if the data file is missing.
 
         """
+        if self._model is None:
+            return ["Markov generation is unavailable because the Markov data file is missing."] * amount
         return [self._model.generate(seed_word) for _ in range(amount)]

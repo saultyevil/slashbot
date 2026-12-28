@@ -523,6 +523,25 @@ async def test_cog_command_no_chain() -> None:
 
 
 @pytest.mark.asyncio
+async def test_cog_command_generates_error_for_missing_data(tmp_path: Path) -> None:
+    """Reply with the generated error when the Markov data file is missing.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        A temporary directory without a Markov chain.
+
+    """
+    generator = MarkovTextGenerator(tmp_path / "missing.pickle", allow_missing=True)
+    cog = Markov(SimpleNamespace(db=None, markov_generator=generator))
+    inter = _fake_inter()
+
+    await Markov.markov_sentence.callback(cog, inter, "cat")
+
+    assert inter.calls == [("edit", "Markov generation is unavailable because the Markov data file is missing.")]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("seed", [None, "cat", " cat "])
 async def test_cog_command_generates(chain_file: Path, seed: str | None) -> None:
     """The command responds with a generated sentence."""

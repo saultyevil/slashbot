@@ -125,10 +125,69 @@ def test_markov_startup_mode(
     expected_mode, expected_cache = expected
     expected_path = settings.current_chain_location if expected_mode else Path("data/markov/markov-sentences.json")
     generator.assert_called_once_with(
-        expected_path, compile_chain=settings.compile_chain, retain_uncompiled_chain=False
+        expected_path, compile_chain=settings.compile_chain, retain_uncompiled_chain=False, allow_missing=True
     )
     assert bot.call_args.kwargs["enable_markov_cache"] is expected_cache
     assert (bot.call_args.kwargs["load_markov"] is None) == ("--on-the-fly-markov" in flags)
+
+
+@pytest.mark.parametrize(
+    ("mode", "missing_file"),
+    [
+        ("pregenerated", "markov-sentences.json"),
+        ("configured", "chain-2.pickle"),
+        ("forced", "chain-2.pickle"),
+    ],
+)
+def test_startup_without_markov_data(
+    monkeypatch: pytest.MonkeyPatch,
+    config_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    mode: str,
+    missing_file: str,
+) -> None:
+    """Start Discord with a generator that reports missing Markov data.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        The fixture used to isolate CLI startup from Discord and local data.
+    config_path : Path
+        The isolated TOML file in a directory without Markov data.
+    caplog : pytest.LogCaptureFixture
+        The fixture used to capture the startup warning.
+    mode : str
+        Whether to use the bank, configure on-the-fly generation in TOML, or force it through launch flags.
+    missing_file : str
+        The expected filename in the startup warning.
+
+    """
+    monkeypatch.chdir(config_path.parent)
+    flags = ("--on-the-fly-markov", "--enable-markov-cache") if mode == "forced" else ()
+    monkeypatch.setattr(sys, "argv", ["slashbot", "--debug", *flags])
+    settings = get_settings()
+    settings.markov.on_the_fly = mode == "configured"
+    bot = Mock(cogs={}, initialise_database=AsyncMock())
+    make_bot = Mock(return_value=bot)
+    monkeypatch.setattr(run, "CustomInteractionBot", make_bot)
+    monkeypatch.setattr(run, "setup_logging", Mock())
+
+    with asyncio.Runner() as runner:
+        monkeypatch.setattr(run.asyncio, "get_event_loop", runner.get_loop)
+        assert run.entry_point() == 0
+
+    generator = make_bot.call_args.kwargs["markov_generator"]
+    assert generator.type == MarkovGeneratorType.UNKNOWN
+    error_message = "Markov generation is unavailable because the Markov data file is missing."
+    assert generator.generate_response() == [error_message]
+    assert generator.generate_response(2, "cat") == [error_message, error_message]
+    bot.run.assert_called_once_with(settings.keys.development_token)
+    assert any("Markov data file is missing" in message and missing_file in message for message in caplog.messages)
+    load_replacement = make_bot.call_args.kwargs["load_markov"]
+    if load_replacement is not None:
+        selected = MarkovGeneratorType.ON_THE_FLY if mode == "configured" else MarkovGeneratorType.PREGEN
+        with pytest.raises(FileNotFoundError):
+            load_replacement(selected)
 
 
 @pytest.mark.asyncio

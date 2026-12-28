@@ -138,6 +138,7 @@ class Slashbot:
         """Initialise the bot instance.
 
         Choose the Markov generation mode from configuration and launch flags.
+        Use a Markov generator that returns an error message if the selected data file is missing.
 
         Parameters
         ----------
@@ -158,13 +159,15 @@ class Slashbot:
         settings = get_settings()
         on_the_fly_markov = settings.markov.on_the_fly or args.on_the_fly_markov
 
-        def load_markov(mode: MarkovGeneratorType) -> tuple[MarkovTextGenerator, bool]:
+        def load_markov(mode: MarkovGeneratorType, *, allow_missing: bool = False) -> tuple[MarkovTextGenerator, bool]:
             """Load the selected model using the startup configuration.
 
             Parameters
             ----------
             mode : MarkovGeneratorType
                 The generation mode to load.
+            allow_missing : bool
+                Allow the generator to start with error replies if the selected data file is missing.
 
             Returns
             -------
@@ -177,6 +180,7 @@ class Slashbot:
                 settings.markov.current_chain_location if on_the_fly else Path("data/markov/markov-sentences.json"),
                 compile_chain=settings.markov.compile_chain,
                 retain_uncompiled_chain=False,
+                allow_missing=allow_missing,
             )
             cache_requested = args.enable_markov_cache or (
                 settings.markov.enable_pregen_sentences
@@ -185,7 +189,7 @@ class Slashbot:
             return generator, cache_requested
 
         mode = MarkovGeneratorType.ON_THE_FLY if on_the_fly_markov else MarkovGeneratorType.PREGEN
-        markov_generator, enable_markov_cache = load_markov(mode)
+        markov_generator, enable_markov_cache = load_markov(mode, allow_missing=True)
 
         bot = CustomInteractionBot(
             enable_markov_cache=enable_markov_cache,
