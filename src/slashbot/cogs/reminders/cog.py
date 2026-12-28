@@ -15,6 +15,58 @@ from slashbot.database import ReminderSQL, UserSQL
 from slashbot.messages import split_text_into_chunks
 from slashbot.settings import get_settings
 
+_HTTP_URL = r"https?://(?:[^\s<>()`|]|\([^\s<>()`|]*\))+"
+_REMINDER_LINK_RE = re.compile(
+    r"(?P<protected>```[\s\S]*?```|`[^`\n]*`|\|\|[\s\S]*?\|\||<https?://[^\s<>]+>)"
+    rf"|\[(?P<label>[^\]\n]+)\]\((?P<masked_url>{_HTTP_URL})\)"
+    rf"|[ \t]?(?<![\w/])(?P<url>{_HTTP_URL})",
+    re.IGNORECASE,
+)
+
+
+def _extract_preview_links(content: str) -> tuple[str, list[str]]:
+    """Move previewable links out of the reminder text.
+
+    Parameters
+    ----------
+    content : str
+        Stored reminder text, which may contain Discord Markdown.
+
+    Returns
+    -------
+    tuple[str, list[str]]
+        Display text and distinct URLs in their original order.
+
+    """
+    urls: dict[str, None] = {}
+
+    def replace_link(match: re.Match[str]) -> str:
+        """Keep protected text and labels, and collect URLs for Discord to preview.
+
+        Parameters
+        ----------
+        match : re.Match[str]
+            Protected text, a labelled link or a bare URL.
+
+        Returns
+        -------
+        str
+            Text retained in the reminder embed.
+
+        """
+        if protected := match["protected"]:
+            return protected
+        if masked_url := match["masked_url"]:
+            urls[masked_url] = None
+            return match["label"]
+        raw_url = match["url"]
+        url = raw_url.rstrip(".,!?;:")
+        urls[url] = None
+        return raw_url[len(url) :]
+
+    description = _REMINDER_LINK_RE.sub(replace_link, content)
+    return (description.strip() if urls else description), list(urls)
+
 
 class Reminders(CustomCog):
     """Commands to set up reminders."""
@@ -139,7 +191,7 @@ class Reminders(CustomCog):
         self.log_debug("Reminder cycle complete: due=%d sent=%d", len(reminders), sent)
 
     async def _send_reminder(self, reminder: ReminderSQL) -> None:
-        """Send one reminder to its original channel.
+        """Send one reminder to its original channel with preview links in the message body.
 
         Parameters
         ----------
@@ -161,14 +213,16 @@ class Reminders(CustomCog):
         if not isinstance(channel, disnake.abc.Messageable):
             msg = "Reminder channel cannot receive messages"
             raise TypeError(msg)
-        embed = disnake.Embed(description=reminder.content, color=disnake.Color.default())
+        description, links = _extract_preview_links(reminder.content)
+        embed = disnake.Embed(description=description or None, color=disnake.Color.default())
         embed.set_thumbnail(url=user.display_avatar.url)
         date = reminder.date.replace(tzinfo=datetime.UTC)
         embed.set_footer(text=f"Reminder date: {date:%d/%m/%Y %H:%M:%S %Z}")
         mentions = user.mention
         if reminder.tagged_users:
             mentions += f", {reminder.tagged_users}"
-        await channel.send(f"Here's your reminder, {mentions}", embed=embed)
+        message = "\n".join([f"Here's your reminder, {mentions}", *links])
+        await channel.send(message, embed=embed, allowed_mentions=disnake.AllowedMentions(everyone=False))
 
     @check_reminders.error
     async def check_reminders_error(self, exception: BaseException) -> None:
